@@ -12,18 +12,24 @@ public partial class MainPage : ContentPage
     private bool _useRadians = true;
 
     // ===== Display =====
-    // Blinking caret (~2 Hz). The caret glyph "▏" is ALWAYS present at the cursor position;
-    // only its color toggles between CaretColor (on) and transparent (off). Keeping the glyph
-    // in the flow at all times keeps its width constant across the blink cycle, so nothing to
-    // the right of the cursor shifts back and forth — the emit-only-when-visible variant added
-    // the glyph on the on-half and dropped it on the off-half, which made the entire right side
-    // oscillate at 2 Hz. The tradeoff is a constant, thinnest-practical caret footprint at the
-    // cursor, which is also how a real text caret behaves, so it reads fine.
-    private static readonly Color CaretColor = Color.FromArgb("#2A2A2A");
-    private static readonly Color CaretHidden = Color.FromArgb("#00000000");
+    // The caret is an OVERLAY (a thin BoxView sitting on top of the expression label),
+    // not a glyph in the text flow. That means blinking on/off changes only the overlay's
+    // IsVisible — the label's glyphs and their widths never change, so nothing to the right
+    // of the cursor shifts back and forth. The previous span-based carets (transparent-glyph
+    // and emit-only-when-visible) both perturbed the text layout every blink.
+    //
+    // Positioning the overlay needs the pixel x-offset of the cursor within the label. MAUI's
+    // FormattedString exposes no per-span geometry, so we keep a second, invisible label
+    // (LblExpressionMeasure) carrying the same FormattedString and sum each span's measured
+    // width up to the cursor index. The same measurement is reused to resolve tap-to-position:
+    // a touch x is mapped to the token index whose cumulative width is the closest boundary.
     private const int BlinkIntervalMs = 500;
     private IDispatcherTimer? _blinkTimer;
     private bool _caretVisible = true;
+    // Cached x-offsets of every token boundary in the current expression (device-independent
+    // units). Recomputed every render in UpdateCaretOverlay; null/off when stale or before the
+    // first layout pass. Reused by tap-to-position so a touch doesn't trigger a second measure.
+    private List<double>? _tokenStartXs;
 
     public MainPage()
     {
@@ -39,15 +45,17 @@ public partial class MainPage : ContentPage
         _blinkTimer.Tick += (_, _) =>
         {
             _caretVisible = !_caretVisible;
-            // Dispatcher timers fire on the UI thread, so we can paint directly.
-            RenderExpressionWithCaret();
+            // Dispatcher timers fire on the UI thread, so we can paint directly. The label
+            // has already been laid out (the timer only ever starts after a prior layout pass),
+            // so measurement succeeds on the first tick.
+            UpdateCaretOverlay();
         };
         _blinkTimer.Start();
     }
 
     private void UpdateDisplay()
     {
-        RenderExpressionWithCaret();
+        RenderExpression();
 
         LblShiftIndicator.Text = _shiftActive ? "SHIFT" : "";
         LblHypIndicator.Text = _hypActive ? "HYP" : "";
@@ -55,12 +63,16 @@ public partial class MainPage : ContentPage
         LblAngleMode.Text = _useRadians ? "RAD" : "DEG";
         TryLiveEvaluate();
         StartBlinkTimer();
+        // Defer positioning until the new FormattedString has been laid out; otherwise the
+        // label reports the previous text's geometry. Dispatcher.Post runs after the current
+        // UI cycle, by which point the label is up to date.
+        Dispatcher.Dispatch(UpdateCaretOverlay);
     }
 
-    // Build the expression label as a FormattedString: token text + (when visible) a caret
-    // span at the cursor position. Empty-display tokens (invisible openers like "npr(")
-    // contribute nothing on screen but keep the expr intact.
-    private void RenderExpressionWithCaret()
+    // Build the expression label as a FormattedString of token spans — no caret span, just the
+    // real content. Empty-display tokens (invisible openers like "npr(") contribute nothing on
+    // screen but keep the expr intact. The caret is drawn separately by UpdateCaretOverlay.
+    private void RenderExpression()
     {
         var fs = new FormattedString();
 
@@ -71,16 +83,102 @@ public partial class MainPage : ContentPage
         }
 
         var tokens = _input.Tokens;
-        var caretColor = _caretVisible ? CaretColor : CaretHidden;
         for (int i = 0; i < tokens.Count; i++)
         {
-            if (i == _input.Cursor) AddSpan("▏", caretColor);
             var tok = tokens[i];
             AddSpan(tok.Display, GetTokenColor(tok), GetTokenFontSize(tok));
         }
-        if (_input.Cursor == tokens.Count) AddSpan("▏", caretColor);
 
         LblExpression.FormattedText = fs;
+        LblExpressionMeasure.FormattedText = fs;
+    }
+
+    // Position and show/hide the caret overlay based on the current cursor index and blink
+    // phase. Computed once per render (and on each blink tick) and cached in _tokenStartXs so a
+    // tap can reuse the offsets without re-measuring. Safe to call before the label is laid out:
+    // it just leaves the caret hidden until real geometry is available.
+    private void UpdateCaretOverlay()
+    {
+        _tokenStartXs = MeasureTokenStarts();
+
+        if (_tokenStartXs == null || LblExpression.Width <= 0 || !_caretVisible)
+        {
+            CaretOverlay.IsVisible = false;
+            return;
+        }
+
+        int cursor = Math.Clamp(_input.Cursor, 0, _tokenStartXs.Count - 1);
+
+        // The bar sits at the boundary between token (cursor-1) and token cursor — the x would
+        // be the cumulative width of every token with a smaller index. MeasureTokenStarts hands
+        // that boundary directly.
+        double x = _tokenStartXs[cursor];
+
+        // Snap inside the label so a caret at the very end still sits on the text line rather
+        // than spilling past the right edge.
+        double maxX = LblExpression.Width - CaretOverlay.WidthRequest;
+        x = Math.Max(0, Math.Min(x, maxX < 0 ? 0 : maxX));
+
+        // TranslationX is a render transform: it slides the bar without taking any space in the
+        // text flow, so the glyphs never reflow to make room for the caret.
+        CaretOverlay.TranslationX = x;
+        CaretOverlay.IsVisible = true;
+    }
+
+    // Measure the x-offset of every token boundary within the expression label (index 0 is the
+    // start, index n is the end, length n+1). Mapping is by TOKEN — not by Span — because some
+    // tokens are invisible openers/closers (empty Display) and contribute no span, so span and
+    // token indices would otherwise desync and place the caret at the wrong glyph. Measuring the
+    // prefix up to each boundary reuses one FormattedString and lets the label's own
+    // VisualElement.Measure do font-correct layout. Returns null if the label isn't laid out yet.
+    private List<double>? MeasureTokenStarts()
+    {
+        var tokens = _input.Tokens;
+        if (tokens.Count == 0) return [0];
+        double width = LblExpressionMeasure.Width > 0 ? LblExpressionMeasure.Width : double.PositiveInfinity;
+
+        var probe = LblExpressionMeasure;
+        var orig = probe.FormattedText;
+        var prefix = new FormattedString();
+        try
+        {
+            var starts = new List<double>(tokens.Count + 1) { 0 };
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                AppendSpan(prefix, tokens[i]);
+                probe.FormattedText = prefix;
+                var size = probe.Measure(width, double.PositiveInfinity);
+                if (size.Width < 0) return null;
+                starts.Add(size.Width);
+            }
+            return starts;
+        }
+        finally
+        {
+            probe.FormattedText = orig;
+        }
+    }
+
+    private static void AppendSpan(FormattedString fs, InputToken tok)
+    {
+        if (string.IsNullOrEmpty(tok.Display)) return;
+        fs.Spans.Add(new Span { Text = tok.Display, TextColor = GetTokenColor(tok), FontSize = GetTokenFontSize(tok) });
+    }
+
+    // Map a touch x (in LblExpression's coordinate space) to a token boundary index, so a tap
+    // places the cursor at the boundary closest to the touch point. _tokenStartXs[k] is the x of
+    // the gap before token k (length n+1). If measurement is stale, keep the current cursor.
+    private int TokenIndexAtX(double x)
+    {
+        if (_tokenStartXs == null || _tokenStartXs.Count <= 1) return _input.Cursor;
+        int best = 0;
+        double bestDist = double.MaxValue;
+        for (int i = 0; i < _tokenStartXs.Count; i++)
+        {
+            double d = Math.Abs(_tokenStartXs[i] - x);
+            if (d < bestDist) { bestDist = d; best = i; }
+        }
+        return best;
     }
 
     // Color used to draw a particular token. Placeholder (empty-input) boxes are dimmed so
@@ -215,13 +313,22 @@ public partial class MainPage : ContentPage
         UpdateDisplay();
     }
 
-    // Tapping the expression line moves the cursor to the end — a quick way to jump back
-    // to appending after moving the cursor around. (Positional tap-to-character is not
-    // reliable on a non-editable Label across platforms, so we don't claim it.)
-    private void OnExpressionTapped(object sender, TappedEventArgs e)
+    // Pressing/tapping the expression line moves the cursor to the touched position rather than
+    // just to the end. We use PointerGestureRecognizer.PointerPressed (not Tap) because MAUI's
+    // TapGestureRecognizer.Tapped gives a TappedEventArgs with NO position, whereas
+    // PointerEventArgs.GetPosition(LblExpression) returns the touch point relative to the label
+    // itself — no manual coordinate conversion needed. Then TokenIndexAtX maps that x to the
+    // nearest token boundary using the cached boundary offsets.
+    private void OnExpressionPointerPressed(object sender, PointerEventArgs e)
     {
-        _input.CursorToEnd();
-        UpdateDisplay();
+        var point = e.GetPosition(LblExpression);
+        double x = point?.X ?? 0;
+
+        // Move the cursor to the nearest boundary, refresh the measurement for this layout,
+        // then reposition the overlay.
+        _input.SetCursor(TokenIndexAtX(x));
+        _tokenStartXs = MeasureTokenStarts();
+        UpdateCaretOverlay();
     }
 
     // ===== Scientific Functions =====

@@ -252,6 +252,16 @@ public sealed class CalculatorInput
     }
 
     /// <summary>
+    /// Set the cursor to an absolute token index, clamped to [0 .. Count]. Used by
+    /// tap-to-position: the user taps at a pixel offset, the UI maps that to the nearest
+    /// token boundary, and SetCursor lands the insertion point there.
+    /// </summary>
+    public void SetCursor(int index)
+    {
+        _cursor = Math.Clamp(index, 0, _tokens.Count);
+    }
+
+    /// <summary>
     /// Insert an "Ans" atomic token: display "Ans", expr = the last committed answer value.
     /// Clears the input first if a fresh result was just shown.
     /// </summary>
