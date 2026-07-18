@@ -1,0 +1,9 @@
+.idea
+.vscode
+.claude
+Calculator/bin
+Calculator/obj
+Calculator.Core/bin
+Calculator.Core/obj
+Calculator.Tests/bin
+Calculator.Tests/obj
