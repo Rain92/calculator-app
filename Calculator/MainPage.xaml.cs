@@ -86,7 +86,7 @@ public partial class MainPage : ContentPage
         for (int i = 0; i < tokens.Count; i++)
         {
             var tok = tokens[i];
-            AddSpan(tok.Display, GetTokenColor(tok), GetTokenFontSize(tok));
+            AddSpan(GetTokenDisplayText(tok), GetTokenColor(tok), GetTokenFontSize(tok));
         }
 
         LblExpression.FormattedText = fs;
@@ -162,8 +162,32 @@ public partial class MainPage : ContentPage
     private static void AppendSpan(FormattedString fs, InputToken tok)
     {
         if (string.IsNullOrEmpty(tok.Display)) return;
-        fs.Spans.Add(new Span { Text = tok.Display, TextColor = GetTokenColor(tok), FontSize = GetTokenFontSize(tok) });
+        fs.Spans.Add(new Span { Text = GetTokenDisplayText(tok), TextColor = GetTokenColor(tok), FontSize = GetTokenFontSize(tok) });
     }
+
+    // The text actually drawn for a token. MAUI's Span has no baseline offset (verified against
+    // the installed Microsoft.Maui.Controls.dll: no Baseline/VerticalOffset/superscript member),
+    // so a "superscript" degree can only be raised by drawing Unicode superscript glyphs (³, ⁻,
+    // ⁽, ⁾, …) which sit intrinsically high in the glyph cell — the same trick the ³√ button and
+    // the ⁿ√ label already use. Digit/sign/paren all have superscript variants; any unmapped
+    // char (placeholder ▢, a future edge case) is left as-is. Must be used by BOTH the on-screen
+    // build and the measure build so the caret's pixel offsets match what the user sees.
+    private static string GetTokenDisplayText(InputToken tok)
+    {
+        if (!tok.Superscript) return tok.Display;
+        if (string.IsNullOrEmpty(tok.Display)) return tok.Display;
+        var sb = new System.Text.StringBuilder(tok.Display.Length);
+        foreach (var c in tok.Display) sb.Append(ToSuperscript(c));
+        return sb.ToString();
+    }
+
+    private static char ToSuperscript(char c) => c switch
+    {
+        '0' => '⁰', '1' => '¹', '2' => '²', '3' => '³', '4' => '⁴',
+        '5' => '⁵', '6' => '⁶', '7' => '⁷', '8' => '⁸', '9' => '⁹',
+        '+' => '⁺', '-' => '⁻', '(' => '⁽', ')' => '⁾', '=' => '⁼',
+        _ => c,   // unmapped (placeholder ▢, etc.) — leave as-is
+    };
 
     // Map a touch x (in LblExpression's coordinate space) to a token boundary index, so a tap
     // places the cursor at the boundary closest to the touch point. _tokenStartXs[k] is the x of
@@ -189,10 +213,16 @@ public partial class MainPage : ContentPage
         return Color.FromArgb("#2A2A2A");
     }
 
-    // Base/degree tokens render small (a subscript-styled box) — a Span has no baseline
-    // offset, so "subscript" here means a smaller font whose glyph sits low on the shared
-    // baseline. It reads as a subscript.
-    private static double GetTokenFontSize(InputToken token) => token.Subscript ? 14 : 22;
+    // A Subscript token (log base) renders as a smaller font on the shared baseline — Span has
+    // no baseline offset, so "subscript" is just a small glyph sitting low (it reads as a
+    // subscript). A Superscript token (root degree) is NOT shrunk: its glyphs are swapped to
+    // Unicode superscript form in GetTokenDisplayText, which draw intrinsically high, so it stays
+    // full size and reads raised/upper like a real root index.
+    private static double GetTokenFontSize(InputToken token)
+    {
+        if (token.Subscript) return 14;
+        return 22;
+    }
 
     private void TryLiveEvaluate()
     {

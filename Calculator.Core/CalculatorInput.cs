@@ -72,22 +72,29 @@ public sealed class CalculatorInput
 
         // Consume a box first (if any) so the "behind" check below can't see the box we just
         // replaced — it should see the value that filled the previous digit, or the box's
-        // neighbour, to decide whether this digit continues a subscript run.
+        // neighbour, to decide whether this digit continues a script run. Capture BOTH script
+        // flags before removal, since the box token is about to leave the list.
         bool boxWasSubscript = boxIndex >= 0 && _tokens[boxIndex].Subscript;
+        bool boxWasSuperscript = boxIndex >= 0 && _tokens[boxIndex].Superscript;
         if (boxIndex >= 0)
         {
             _tokens.RemoveAt(boxIndex);
             if (boxIndex < _cursor) _cursor--;
         }
 
-        // Continue a subscript run if the token now immediately behind the cursor is itself a
-        // subscript digit (e.g. typing "6" after "1" in base "12"), OR the box we just ate was
-        // a subscript box (the first digit of that base).
+        // Continue a subscript/superscript run if the token now immediately behind the cursor is
+        // itself a subscript-or-superscript digit (e.g. typing "6" after "1" in a multi-digit base
+        // "12", or "6" after "3" in a two-digit root degree "36"), OR the box we just ate carried
+        // that same script flag (the first digit of that run). Exactly one of the two flags is set
+        // at a time, so a run stays all-subscript (log base, low) or all-superscript (root degree,
+        // high) and never crosses over.
         bool subscript = boxWasSubscript ||
                          (_cursor > 0 && _tokens[_cursor - 1].Subscript && !_tokens[_cursor - 1].IsPlaceholder);
+        bool superscript = boxWasSuperscript ||
+                           (_cursor > 0 && _tokens[_cursor - 1].Superscript && !_tokens[_cursor - 1].IsPlaceholder);
 
         string display = displayText ?? exprText;
-        _tokens.Insert(_cursor, new InputToken(display, exprText, Subscript: subscript));
+        _tokens.Insert(_cursor, new InputToken(display, exprText, Subscript: subscript, Superscript: superscript));
         _cursor++;
     }
 
@@ -136,11 +143,15 @@ public sealed class CalculatorInput
     }
 
     /// <summary>
-    /// ⁿ√ template. Display reads "▢√(▢)" and fills to e.g. "3√(8)". The degree box sits
+    /// ⁿ√ template. Display reads "▢√(▢)" and fills to e.g. "³√(8)". The degree box sits
     /// BEFORE the "√", but the evaluator needs "nthroot(" first — display order and expr
     /// order disagree, so the opening escapes onto an INVISIBLE leading token: empty
     /// Display, non-empty Expr. (Rendering skips empty-display tokens; reconstruction
-    /// appends Expr regardless — both already supported.) The degree box is Subscript.
+    /// appends Expr regardless — both already supported.) The degree box is Superscript
+    /// so it renders raised/upper (a real root index sits high, as ⁿ√ already implies),
+    /// NOT low like a log subscript base — that was the "n is centered instead of upper"
+    /// rendering bug. The render layer maps superscript digits to Unicode superscript
+    /// glyphs so they draw high even though MAUI's Span has no baseline offset.
     /// Resulting expr: "nthroot(degree,value)".
     /// </summary>
     public void InsertNthRootTemplate()
@@ -148,9 +159,9 @@ public sealed class CalculatorInput
         var template = new InputToken[]
         {
             new("", "nthroot("),            // invisible open (empty display, expr escapes forward)
-            new("▢", "", IsPlaceholder: true, Subscript: true),
+            new("▢", "", IsPlaceholder: true, Superscript: true),
             // The "√(" cosmetic and the hidden comma fuse into ONE token, so degree → value
-            // is exactly one CursorRight (a single分隔 token between the two boxes, as in log).
+            // is exactly one CursorRight (a single separator token between the two boxes, as in log).
             new("√(", ","),                 // display "√(", expr "," — cosmetic + hidden comma
             new("▢", "", IsPlaceholder: true),
             new(")", ")"),
@@ -319,6 +330,10 @@ public sealed class CalculatorInput
 /// and remove input at any position without the two strings drifting out of sync.
 /// A placeholder (IsPlaceholder) is an empty input "box" rendered as ▢ in the template of
 /// a multi-argument function; typing while the cursor is next to it fills/replaces it.
-/// A Subscript token renders small/low — used for the base in log▢(▢) and the degree in ▢√(▢).
+/// A Subscript token renders small/low — used for the base in log▢(▢). A Superscript token
+/// renders raised/high — used for the degree in ▢√(▢) (a real root index sits high, like ⁿ√).
+/// The render layer implements each with its own glyph strategy: subscript → small font on the
+/// shared baseline (MAUI's Span has no baseline offset); superscript → Unicode superscript
+/// glyphs (³, ⁻¹, …) which draw intrinsically high at normal size.
 /// </summary>
-public sealed record InputToken(string Display, string Expr, bool IsPlaceholder = false, bool Subscript = false);
+public sealed record InputToken(string Display, string Expr, bool IsPlaceholder = false, bool Subscript = false, bool Superscript = false);

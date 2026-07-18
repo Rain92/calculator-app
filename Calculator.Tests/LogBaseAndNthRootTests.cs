@@ -72,7 +72,7 @@ public class LogBaseAndNthRootTests
     }
 
     [Fact]
-    public void NthRoot_EmptyTemplate_DisplaysAsBoxRootParenBox_WithSubscriptDegree()
+    public void NthRoot_EmptyTemplate_DisplaysAsBoxRootParenBox_WithSuperscriptDegree()
     {
         var input = new CalculatorInput();
         input.InsertNthRootTemplate();
@@ -80,7 +80,30 @@ public class LogBaseAndNthRootTests
         // ▢ √ ( ▢ )  — invisible leading token contributes "" to display, "nthroot(" to expr.
         Assert.Equal("▢√(▢)", string.Concat(input.Tokens.Select(t => t.Display)));
         Assert.Equal("nthroot(,)", input.Expression);
-        Assert.True(input.Tokens[1].IsPlaceholder && input.Tokens[1].Subscript); // degree box
+        // The degree box is Superscript (raised/high, like ⁿ√), NOT the low Subscript a log base
+        // uses — that was the "n is centered instead of upper" rendering bug.
+        Assert.True(input.Tokens[1].IsPlaceholder && input.Tokens[1].Superscript);
+        Assert.False(input.Tokens[1].Subscript);
+    }
+
+    // The degree inherits Superscript across a multi-digit run so e.g. "36" renders fully raised
+    // (both digits high), mirroring how a multi-digit log base stays low across its digits.
+    [Fact]
+    public void NthRoot_MultiDigitDegree_StaysSuperscriptAndLandsInDegreeSlot()
+    {
+        var input = new CalculatorInput();
+        input.InsertNthRootTemplate();
+        input.Append("1");
+        input.Append("0");
+        input.CursorRight();
+        input.Append("1024");
+
+        Assert.Equal("nthroot(10,1024)", input.Expression);   // 10√1024 = 2 (2^10 = 1024)
+        Assert.True(input.Tokens[1].Superscript);  // the "1"
+        Assert.True(input.Tokens[2].Superscript);  // the "0"
+        Assert.False(input.Tokens[1].Subscript);
+        Assert.False(input.Tokens[2].Subscript);
+        Assert.Equal(2.0, CalculatorEvaluator.EvaluateExpression(input.Expression, useRadians: true));
     }
 
     // Multi-digit base: each digit inherits Subscript so "12" stays low, and lands in the
