@@ -212,10 +212,10 @@ public sealed class CalculatorInput
         InsertTemplate(template, firstPlaceholderIndex: 1);
     }
 
-    /// <summary>nPr template: display ▢P(▢), expr npr(n,r).</summary>
+    /// <summary>nPr template: display ▢P▢, expr npr(n,r). The "P" is the visible separator token.</summary>
     public void InsertNprTemplate() => InsertPermutationOrCombination("npr", "P");
 
-    /// <summary>nCr template: display ▢C(▢), expr ncr(n,r).</summary>
+    /// <summary>nCr template: display ▢C▢, expr ncr(n,r). The "C" is the visible separator token.</summary>
     public void InsertNcrTemplate() => InsertPermutationOrCombination("ncr", "C");
     public void Delete()
     {

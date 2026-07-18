@@ -53,13 +53,18 @@
 
         <!-- Keypad: Auto rows + one uniform gutter (7dp both axes) so the grid reads
              as an even lattice. Heights: nav 44, functions 46, digits/operators 56. -->
-        <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+        <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
               RowSpacing="7">
+
+            <!-- Caption A: Placehoder -->
+            <Grid Grid.Row="0" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
+                    <Label Grid.Column="0" Text="" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+            </Grid>
 
             <!-- Row 1: nav row. 5 columns with wider cursor keys — arrows are the most
                  frequently used keys here and deserve the extra target size. This row
                  is visually distinct anyway, so it doesn't need to align to the 6-col grid. -->
-            <Grid Grid.Row="0" ColumnDefinitions="*,*,1.4*,1.4*,*" ColumnSpacing="7">
+            <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="SHIFT" ButtonFontSize="10" IsBold="True"
                         ButtonBackgroundColor="#FFD700" ButtonTextColor="#1A1A1A" Clicked="OnShiftClicked" ButtonHeight="44"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="hyp" ButtonFontSize="11"
@@ -68,20 +73,20 @@
                         ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnCursorLeft" ButtonHeight="44"/>
                 <controls:CalcButton Grid.Column="3" ButtonText="▶" ButtonFontSize="14"
                         ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnCursorRight" ButtonHeight="44"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="MODE" ButtonFontSize="10"
+                <controls:CalcButton Grid.Column="5" ButtonText="MODE" ButtonFontSize="10"
                         ButtonBackgroundColor="#484848" ButtonTextColor="White" Clicked="OnModeClicked" ButtonHeight="44"/>
             </Grid>
 
-            <!-- Caption A: negative bottom margin pulls it tight against the row it
+            <!-- Caption B: negative bottom margin pulls it tight against the row it
                  labels; the standard gutter stays above it so it can't be misread as
                  belonging to the row above. Empty labels removed — empty cells are free. -->
-            <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,2,0,-4">
+            <Grid Grid.Row="2" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
                 <Label Grid.Column="3" Text="10ˣ" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="4" Text="eˣ"  TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
             </Grid>
 
             <!-- Row 2: x², x³, xⁿ, Log, ln, logₐx -->
-            <Grid Grid.Row="2" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
+            <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="x²" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSquareClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="x³" ButtonFontSize="13"
@@ -96,8 +101,8 @@
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnLogBaseClicked" ButtonHeight="46"/>
             </Grid>
 
-            <!-- Caption B -->
-            <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,2,0,-4">
+            <!-- Caption C -->
+            <Grid Grid.Row="4" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
                 <Label Grid.Column="0" Text="³√"    TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="2" Text="x!"    TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="3" Text="sin⁻¹" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
@@ -106,7 +111,7 @@
             </Grid>
 
             <!-- Row 3: √, ⁿ√, x⁻¹, sin, cos, tan -->
-            <Grid Grid.Row="4" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
+            <Grid Grid.Row="5" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="√" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSqrtClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="ⁿ√" ButtonFontSize="13"
@@ -121,8 +126,13 @@
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnTanClicked" ButtonHeight="46"/>
             </Grid>
 
+            <!-- Caption D: Placehoder -->
+            <Grid Grid.Row="6" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
+                    <Label Grid.Column="0" Text="" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+            </Grid>
+
             <!-- Row 4: nPr, nCr, (, ), π, e -->
-            <Grid Grid.Row="5" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
+            <Grid Grid.Row="7" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="nPr" ButtonFontSize="11"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnNprClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="nCr" ButtonFontSize="11"
@@ -132,17 +142,17 @@
                 <controls:CalcButton Grid.Column="3" ButtonText=")" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnCloseParenClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="4" ButtonText="π" ButtonFontSize="15"
-                        ButtonBackgroundColor="#333333" ButtonTextColor="#FFD700" Clicked="OnPiClicked" ButtonHeight="46"/>
+                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnPiClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="5" ButtonText="e" ButtonFontSize="15"
-                        ButtonBackgroundColor="#333333" ButtonTextColor="#FFD700" Clicked="OnEulerClicked" ButtonHeight="46"/>
+                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnEulerClicked" ButtonHeight="46"/>
             </Grid>
 
-            <!-- Bottom block: 5 uniform columns (the old 1.3* column made DEL/×/+/Ans
+            <!-- Bottom block: 8 uniform columns (the old 1.3* column made DEL/×/+/Ans
                  arbitrarily wider and broke the vertical alignment rhythm). All four
                  rows share the same 56dp height. -->
 
-            <!-- Row 5: 7, 8, 9, DEL, AC -->
-            <Grid Grid.Row="6" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
+            <!-- Row 8: 7, 8, 9, DEL, AC -->
+            <Grid Grid.Row="8" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="7" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#404040" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="8" ButtonFontSize="24" IsBold="True"
@@ -155,8 +165,8 @@
                         ButtonBackgroundColor="#D4762C" ButtonTextColor="White" Clicked="OnClearClicked" ButtonHeight="56"/>
             </Grid>
 
-            <!-- Row 6: 4, 5, 6, ×, ÷ -->
-            <Grid Grid.Row="7" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
+            <!-- Row 9: 4, 5, 6, ×, ÷ -->
+            <Grid Grid.Row="9" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="4" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#404040" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="5" ButtonFontSize="24" IsBold="True"
@@ -169,8 +179,8 @@
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnOperatorClicked" ButtonHeight="56"/>
             </Grid>
 
-            <!-- Row 7: 1, 2, 3, +, − -->
-            <Grid Grid.Row="8" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
+            <!-- Row 10: 1, 2, 3, +, − -->
+            <Grid Grid.Row="10" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="1" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#404040" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="2" ButtonFontSize="24" IsBold="True"
@@ -183,9 +193,8 @@
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnOperatorClicked" ButtonHeight="56"/>
             </Grid>
 
-            <!-- Row 8: 0, ., ×10ˣ, Ans, = . '=' gets the display-teal accent so the
-                 primary action reads as primary. -->
-            <Grid Grid.Row="9" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
+            <!-- Row 11: 0, ., ×10ˣ, Ans, = . '=' gets the display-teal accent so the primary action reads as primary. -->
+            <Grid Grid.Row="11" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="0" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#404040" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
                 <controls:CalcButton Grid.Column="1" ButtonText="." ButtonFontSize="24" IsBold="True"

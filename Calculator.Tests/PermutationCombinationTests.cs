@@ -44,13 +44,15 @@ public class PermutationCombinationTests
     public void InvalidArgsThrow(string expr) => Assert.ThrowsAny<Exception>(() => Eval(expr));
 
     // Empty two-box template (no previous entry): cursor in the n box, expr is npr(,).
+    // The "P" separator shows as a bare letter (no paren) between the boxes — the closing
+    // ')' is implicit on an invisible trailing token, so the screen reads ▢P▢.
     [Fact]
     public void Npr_EmptyTemplate_IsTwoBoxWithCursorInNBox()
     {
         var input = new CalculatorInput();
         input.InsertNprTemplate();
 
-        Assert.Equal("▢P(▢", string.Concat(input.Tokens.Select(t => t.Display)));
+        Assert.Equal("▢P▢", string.Concat(input.Tokens.Select(t => t.Display)));
         Assert.Equal("npr(,)", input.Expression);
         Assert.True(input.Tokens[1].IsPlaceholder && input.Tokens[1].Subscript == false);
     }
@@ -82,7 +84,7 @@ public class PermutationCombinationTests
         input.InsertNprTemplate();   // wraps the 8 as n, cursor in the r box
         input.Append("2");
 
-        Assert.Equal("8P(2", string.Concat(input.Tokens.Select(t => t.Display)));
+        Assert.Equal("8P2", string.Concat(input.Tokens.Select(t => t.Display)));
         Assert.Equal("npr(8,2)", input.Expression);
         Assert.Equal(56, Eval(input.Expression), 10);
     }

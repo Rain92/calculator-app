@@ -12,13 +12,15 @@ public partial class MainPage : ContentPage
     private bool _useRadians = true;
 
     // ===== Display =====
-    // Blinking caret (~2 Hz). The caret glyph "▏" is inserted ONLY on the "on" half-cycle;
-    // on the "off" half-cycle NO span is added. The earlier version kept the glyph always
-    // present and just toggled its color to transparent — but a transparent glyph still takes
-    // up width, so the cursor left behind a "space" that visibly shifted around (jarring
-    // inside nPr/nCr templates). Emitting the span only when visible sidesteps that entirely:
-    // the bar blinks, and between blinks there is no footprint at all.
+    // Blinking caret (~2 Hz). The caret glyph "▏" is ALWAYS present at the cursor position;
+    // only its color toggles between CaretColor (on) and transparent (off). Keeping the glyph
+    // in the flow at all times keeps its width constant across the blink cycle, so nothing to
+    // the right of the cursor shifts back and forth — the emit-only-when-visible variant added
+    // the glyph on the on-half and dropped it on the off-half, which made the entire right side
+    // oscillate at 2 Hz. The tradeoff is a constant, thinnest-practical caret footprint at the
+    // cursor, which is also how a real text caret behaves, so it reads fine.
     private static readonly Color CaretColor = Color.FromArgb("#2A2A2A");
+    private static readonly Color CaretHidden = Color.FromArgb("#00000000");
     private const int BlinkIntervalMs = 500;
     private IDispatcherTimer? _blinkTimer;
     private bool _caretVisible = true;
@@ -69,13 +71,14 @@ public partial class MainPage : ContentPage
         }
 
         var tokens = _input.Tokens;
+        var caretColor = _caretVisible ? CaretColor : CaretHidden;
         for (int i = 0; i < tokens.Count; i++)
         {
-            if (i == _input.Cursor && _caretVisible) AddSpan("▏", CaretColor);
+            if (i == _input.Cursor) AddSpan("▏", caretColor);
             var tok = tokens[i];
             AddSpan(tok.Display, GetTokenColor(tok), GetTokenFontSize(tok));
         }
-        if (_input.Cursor == tokens.Count && _caretVisible) AddSpan("▏", CaretColor);
+        if (_input.Cursor == tokens.Count) AddSpan("▏", caretColor);
 
         LblExpression.FormattedText = fs;
     }
