@@ -1,0 +1,225 @@
+using Calculator.Core;
+using Calculator.Core.Editing;
+using Xunit;
+using static Calculator.Tests.TestHelpers;
+
+namespace Calculator.Tests;
+
+/// <summary>The keypad-level controller: Ans continuation, S⇔D, errors and live preview.</summary>
+public class SessionTests
+{
+    private static string ResultText(CalculatorSession s) => s.ResultRow() is { } r ? Text(r) : "";
+
+    [Fact]
+    public void EvaluateStoresAnswerAndShowsResult()
+    {
+        var s = new CalculatorSession();
+        s.Digit('2'); s.Add(); s.Digit('3'); s.Evaluate();
+        Assert.True(s.HasCommittedResult);
+        Assert.Equal(5.0, s.Answer.ToDouble());
+        Assert.Equal("5", ResultText(s));
+    }
+
+    [Fact]
+    public void OperatorAfterResultContinuesWithAns()
+    {
+        var s = new CalculatorSession();
+        s.Digit('6'); s.Evaluate();
+        s.Add(); s.Digit('1');
+        Assert.Equal("Ans+1", Text(s.Editor));
+        s.Evaluate();
+        Assert.Equal(7.0, s.Answer.ToDouble());
+    }
+
+    [Fact]
+    public void DivideAfterResultWrapsAnsInFraction()
+    {
+        var s = new CalculatorSession();
+        s.Digit('6'); s.Evaluate();
+        s.Divide(); s.Digit('4'); s.Evaluate();
+        Assert.Equal("frac(Ans,4)", Text(s.Editor));
+        Assert.Equal("frac(3,2)", ResultText(s));
+    }
+
+    [Fact]
+    public void DigitAfterResultStartsFresh()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Digit('0'); s.Digit('0'); s.Evaluate();
+        s.Digit('5');
+        Assert.Equal("5", Text(s.Editor));
+        Assert.False(s.HasCommittedResult);
+    }
+
+    [Fact]
+    public void AnsKeyInsertsAnsSymbol()
+    {
+        var s = new CalculatorSession();
+        s.Digit('4'); s.Digit('2'); s.Evaluate();
+        s.Ans(); s.Multiply(); s.Digit('2'); s.Evaluate();
+        Assert.Equal(84.0, s.Answer.ToDouble());
+    }
+
+    [Fact]
+    public void SymbolicByDefault_ToggleShowsDecimal()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Divide(); s.Digit('3'); s.Evaluate();
+        Assert.False(s.ShowDecimal);
+        Assert.Equal("frac(1,3)", ResultText(s));
+        s.ToggleDisplayMode();
+        Assert.Equal("0.3333333333", ResultText(s));
+        s.ToggleDisplayMode();
+        Assert.Equal("frac(1,3)", ResultText(s));
+    }
+
+    [Fact]
+    public void DecimalInputDefaultsToDecimalResult()
+    {
+        var s = new CalculatorSession();
+        s.Digit('0'); s.DecimalPoint(); s.Digit('5'); s.Evaluate();
+        Assert.True(s.ShowDecimal);
+        Assert.Equal("0.5", ResultText(s));
+        s.ToggleDisplayMode();
+        Assert.Equal("frac(1,2)", ResultText(s));
+    }
+
+    [Fact]
+    public void ToggleWithoutResultEvaluatesFirst()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Divide(); s.Digit('2');
+        s.ToggleDisplayMode();
+        Assert.True(s.HasCommittedResult);
+        Assert.Equal("0.5", ResultText(s));
+    }
+
+    [Fact]
+    public void TheDisplayExampleEvaluatesSymbolically()
+    {
+        var s = new CalculatorSession();
+        s.Digit('2'); s.Sqrt(); s.Digit('3'); s.Right(); s.Divide(); s.Digit('3'); s.Right();
+        s.Add(); s.Digit('6'); s.Divide(); s.Digit('3'); s.Sqrt(); s.Digit('3');
+        Assert.Equal("frac(2sqrt(3),3)+frac(6,3sqrt(3))", Text(s.Editor));
+        s.Evaluate();
+        Assert.Equal("frac(4sqrt(3),3)", ResultText(s));
+        s.ToggleDisplayMode();
+        Assert.Equal("2.309401077", ResultText(s));
+    }
+
+    [Fact]
+    public void SyntaxErrorKeepsExpressionEditable()
+    {
+        var s = new CalculatorSession();
+        s.Digit('2'); s.Add(); s.Evaluate();
+        Assert.Equal("Syntax ERROR", s.Error);
+        Assert.Equal("Syntax ERROR", ResultText(s));
+        s.Digit('3');
+        Assert.Null(s.Error);
+        Assert.Equal("2+3", Text(s.Editor));
+    }
+
+    [Fact]
+    public void MathError()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Divide(); s.Digit('0'); s.Evaluate();
+        Assert.Equal("Math ERROR", s.Error);
+    }
+
+    [Fact]
+    public void PreviewShowsLiveValueOnlyWhenComplete()
+    {
+        var s = new CalculatorSession();
+        s.Digit('2'); s.Add();
+        Assert.Null(s.Preview());
+        Assert.Null(s.ResultRow());
+        s.Digit('3');
+        Assert.Equal(5.0, s.Preview()!.Value.ToDouble());
+        Assert.Equal("5", ResultText(s));
+    }
+
+    [Fact]
+    public void EmptyEditorShowsZero()
+    {
+        var s = new CalculatorSession();
+        Assert.Equal("0", ResultText(s));
+    }
+
+    [Fact]
+    public void LeftAfterResultResumesEditingAtEnd()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Digit('2'); s.Evaluate();
+        s.Left();
+        Assert.False(s.HasCommittedResult);
+        Assert.Equal(new Cursor(s.Editor.Root, 2), s.Editor.Cursor);
+        s.Right(); // still at end, nothing to do
+        s.Digit('3');
+        Assert.Equal("123", Text(s.Editor));
+    }
+
+    [Fact]
+    public void DeleteAfterResultEditsTheExpression()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Digit('2'); s.Evaluate();
+        s.Delete();
+        Assert.Equal("1", Text(s.Editor));
+    }
+
+    [Fact]
+    public void ClearResetsEverythingButAnswer()
+    {
+        var s = new CalculatorSession();
+        s.Digit('7'); s.Evaluate();
+        s.Clear();
+        Assert.True(s.Editor.IsEmpty);
+        Assert.False(s.HasCommittedResult);
+        Assert.Equal(7.0, s.Answer.ToDouble());
+    }
+
+    [Fact]
+    public void DegreeMode()
+    {
+        var s = new CalculatorSession { UseRadians = false };
+        s.Function(FunctionKind.Sin); s.Digit('3'); s.Digit('0'); s.Evaluate();
+        Assert.Equal("frac(1,2)", ResultText(s));
+    }
+
+    [Fact]
+    public void FixedPowersAndTemplates()
+    {
+        var s = new CalculatorSession();
+        s.Digit('2'); s.Square();
+        Assert.Equal("2^(2)", Text(s.Editor));
+        s.Add(); s.Digit('2'); s.Reciprocal();
+        Assert.Equal("2^(2)+2^(-1)", Text(s.Editor));
+        s.Evaluate();
+        Assert.Equal("frac(9,2)", ResultText(s));
+
+        s.Clear();
+        s.TenPower(); s.Digit('2'); s.Evaluate();
+        Assert.Equal("100", ResultText(s));
+
+        s.Clear();
+        s.CubeRoot(); s.Digit('2'); s.Digit('7'); s.Evaluate();
+        Assert.Equal("3", ResultText(s));
+
+        s.Clear();
+        s.NthRoot(); s.Digit('4'); s.Right(); s.Digit('8'); s.Digit('1'); s.Evaluate();
+        Assert.Equal("3", ResultText(s));
+
+        s.Clear();
+        s.Digit('5'); s.Permutation(); s.Digit('2'); s.Evaluate();
+        Assert.Equal("20", ResultText(s));
+
+        s.Clear();
+        s.Digit('4'); s.Factorial(); s.Evaluate();
+        Assert.Equal("24", ResultText(s));
+
+        s.Clear();
+        s.Digit('2'); s.Exp10(); s.Digit('3'); s.Evaluate();
+        Assert.Equal("2000", ResultText(s));
+    }
+}

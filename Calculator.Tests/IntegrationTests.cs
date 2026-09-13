@@ -1,0 +1,136 @@
+using Calculator.Core;
+using Calculator.Core.Editing;
+using Calculator.Core.Evaluation;
+using Calculator.Core.Layout;
+using Xunit;
+using static Calculator.Tests.TestHelpers;
+
+namespace Calculator.Tests;
+
+/// <summary>Definite integrals: numeric quadrature, the X variable, the template and its layout.</summary>
+public class IntegrationTests
+{
+    [Theory]
+    [InlineData("integral(0,frac(π,2),cos(X))", 1.0)]            // the display example
+    [InlineData("integral(0,1,X^2)", 1.0 / 3)]
+    [InlineData("integral(0,2,2X)", 4.0)]
+    [InlineData("integral(1,ℯ,frac(1,X))", 1.0)]
+    [InlineData("integral(0,1,sqrt(X))", 2.0 / 3)]                 // derivative singularity at 0
+    [InlineData("integral(0,1,ln(X))", -1.0)]                      // integrable endpoint singularity
+    [InlineData("integral(0,π,sin(X))", 2.0)]
+    [InlineData("integral(1,0,X)", -0.5)]                          // reversed bounds
+    [InlineData("integral(3,3,X)", 0.0)]
+    [InlineData("integral(-1,1,abs(X))", 1.0)]                     // kink in the middle
+    [InlineData("integral(0,1,ℯ^X)", 1.718281828459045)]
+    [InlineData("2integral(0,1,X)", 1.0)]                          // implicit multiplication
+    [InlineData("integral(0,1,integral(0,X,1))", 0.5)]             // nested: ∫₀¹ x dx
+    public void DefiniteIntegrals(string expr, double expected) => Assert.Equal(expected, Eval(expr), 9);
+
+    [Fact]
+    public void DegreeModeAppliesInsideTheIntegrand()
+        => Assert.Equal(180.0 / Math.PI * 2, Eval("integral(0,180,sin(X))", radians: false), 8);
+
+    [Theory]
+    [InlineData("X")]                              // X outside an integral has no value
+    [InlineData("2X+1")]
+    [InlineData("integral(0,1,frac(1,X))")]        // divergent
+    [InlineData("integral(-1,1,frac(1,X^2))")]     // divergent
+    [InlineData("integral(0,1,frac(1,0))")]        // integrand itself invalid
+    public void IntegrationMathErrors(string expr) => Assert.Throws<MathErrorException>(() => Eval(expr));
+
+    [Fact]
+    public void IncompleteIntegralIsIncomplete()
+    {
+        var row = new MathRow();
+        row.Add(new IntegralNode());
+        Assert.Throws<IncompleteExpressionException>(() => new Evaluator(true).Evaluate(row));
+    }
+
+    [Fact]
+    public void IntegralResultIsDecimalButRoundsCleanly()
+    {
+        var s = new CalculatorSession();
+        s.Integral();
+        s.Function(FunctionKind.Cos); s.Variable(); s.CloseParen();
+        s.Right();                       // integrand → lower bound
+        s.Digit('0');
+        s.Right();                       // lower → upper bound
+        s.Pi(); s.Divide(); s.Digit('2');
+        Assert.Equal("integral(0,frac(π,2),cos(X))", Text(s.Editor));
+        s.Evaluate();
+        Assert.Null(s.Error);
+        Assert.False(s.Result!.Value.IsExact);
+        Assert.Equal("1", Text(s.ResultRow()!));
+        s.ToggleDisplayMode();
+        Assert.Equal("1", Text(s.ResultRow()!));
+    }
+
+    [Fact]
+    public void CursorOrderIsIntegrandLowerUpperThenOut()
+    {
+        var e = new MathEditor();
+        var integral = new IntegralNode();
+        e.InsertTemplate(integral, integral.Integrand);
+        Assert.Equal(new Cursor(integral.Integrand, 0), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(integral.Lower, 0), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(integral.Upper, 0), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(e.Root, 1), e.Cursor);
+        e.MoveLeft();
+        Assert.Equal(new Cursor(integral.Upper, 0), e.Cursor);
+    }
+
+    [Fact]
+    public void EmptyIntegralIsDeletedByBackspace()
+    {
+        var e = new MathEditor();
+        var integral = new IntegralNode();
+        e.InsertTemplate(integral, integral.Integrand);
+        e.Backspace();
+        Assert.True(e.IsEmpty);
+    }
+
+    [Fact]
+    public void VariableSerialisesAndParses()
+    {
+        const string text = "integral(0,1,X^(2)+sin(X))";
+        Assert.Equal(text, Text(MathText.Parse(text)));
+    }
+
+    private sealed class FakeMeasurer : ITextMeasurer
+    {
+        public double MeasureWidth(string text, double fontSize) => text.Length * fontSize * 0.55;
+    }
+
+    [Fact]
+    public void LayoutPlacesBoundsOnTheSignAndDxAfterTheIntegrand()
+    {
+        var row = MathText.Parse("integral(0,frac(π,2),cos(X))");
+        var r = MathLayout.Layout(row, 20, new FakeMeasurer());
+        var sign = Assert.Single(r.Commands.OfType<IntegralSignCommand>());
+        var texts = r.Commands.OfType<TextCommand>().ToList();
+        var dx = texts.Single(t => t.Text == "dx");
+        var cos = texts.Single(t => t.Text == "cos");
+        var zero = texts.Single(t => t.Text == "0");
+        var pi = texts.Single(t => t.Text == "π");
+
+        Assert.True(sign.Height > 1.5 * 20, "sign is taller than a line of text");
+        Assert.True(zero.FontSize < cos.FontSize && pi.FontSize < cos.FontSize, "bounds are script-sized");
+        Assert.True(pi.Baseline < zero.Baseline, "upper bound is above the lower bound");
+        Assert.True(zero.X > sign.X + sign.Width && zero.X < cos.X, "bounds sit between the sign and the integrand");
+        Assert.True(dx.X > cos.X, "dx follows the integrand");
+        Assert.Equal(20, dx.FontSize);
+        Assert.True(sign.Top <= pi.Baseline - pi.FontSize * 0.72 + 1e-6, "the sign reaches the top of the upper bound");
+        Assert.True(sign.Top + sign.Height >= zero.Baseline - 1e-6, "the sign reaches the bottom of the lower bound");
+        Assert.True(r.Height >= sign.Height);
+    }
+
+    [Fact]
+    public void IntegralSignGrowsWithTallIntegrand()
+    {
+        double Height(string text) => MathLayout.Layout(MathText.Parse(text), 20, new FakeMeasurer()).Commands.OfType<IntegralSignCommand>().Single().Height;
+        Assert.True(Height("integral(0,1,frac(frac(1,X),2))") > Height("integral(0,1,X)"));
+    }
+}

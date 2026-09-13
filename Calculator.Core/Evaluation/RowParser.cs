@@ -1,0 +1,238 @@
+using Calculator.Core.Editing;
+using Calculator.Core.Numerics;
+
+namespace Calculator.Core.Evaluation;
+
+/// <summary>
+/// Recursive-descent parser from the editor tree to an <see cref="Expr"/>. Precedence, lowest first:
+/// + − · explicit × ÷ % · juxtaposition (implicit ×, binds tighter: 1÷2π = 1/(2π)) · unary ± ·
+/// nPr nCr · postfix (!, superscripts, ×10ⁿ) · primaries. Missing closing brackets at the end
+/// are tolerated, as on a physical calculator.
+/// </summary>
+public static class RowParser
+{
+    public static Expr Parse(MathRow row)
+    {
+        if (row.IsEmpty) throw new IncompleteExpressionException();
+        var p = new Parser(row);
+        var expr = p.ParseExpression();
+        p.ExpectEnd();
+        return expr;
+    }
+
+    private sealed class Parser
+    {
+        private readonly MathRow _row;
+        private int _pos;
+
+        public Parser(MathRow row) => _row = row;
+
+        private MathNode? Peek => _pos < _row.Count ? _row[_pos] : null;
+        private SymbolNode? PeekSymbol => Peek as SymbolNode;
+        private bool AtEnd => _pos >= _row.Count;
+
+        private bool PeekIs(SymbolKind kind) => PeekSymbol?.Kind == kind;
+
+        public void ExpectEnd()
+        {
+            if (AtEnd) return;
+            if (PeekIs(SymbolKind.CloseParen)) throw new SyntaxErrorException("Unmatched ')'");
+            throw new SyntaxErrorException($"Unexpected '{Peek}'");
+        }
+
+        public Expr ParseExpression() => ParseAdditive();
+
+        private Expr ParseAdditive()
+        {
+            var left = ParseMultiplicative();
+            while (PeekIs(SymbolKind.Plus) || PeekIs(SymbolKind.Minus))
+            {
+                var op = PeekSymbol!.Kind == SymbolKind.Plus ? BinaryOp.Add : BinaryOp.Subtract;
+                _pos++;
+                left = new BinaryExpr(op, left, ParseMultiplicative());
+            }
+            return left;
+        }
+
+        private Expr ParseMultiplicative()
+        {
+            var left = ParseJuxtaposition();
+            while (PeekIs(SymbolKind.Times) || PeekIs(SymbolKind.Divide) || PeekIs(SymbolKind.Modulo))
+            {
+                var op = PeekSymbol!.Kind switch
+                {
+                    SymbolKind.Times => BinaryOp.Multiply,
+                    SymbolKind.Divide => BinaryOp.Divide,
+                    _ => BinaryOp.Modulo,
+                };
+                _pos++;
+                left = new BinaryExpr(op, left, ParseJuxtaposition());
+            }
+            return left;
+        }
+
+        private Expr ParseJuxtaposition()
+        {
+            var left = ParseUnary();
+            while (CanStartPrimary(Peek))
+                left = new BinaryExpr(BinaryOp.Multiply, left, ParsePermComb());
+            return left;
+        }
+
+        private static bool CanStartPrimary(MathNode? node) => node switch
+        {
+            SymbolNode s => s.Kind is SymbolKind.Digit or SymbolKind.DecimalPoint or SymbolKind.Pi
+                or SymbolKind.Euler or SymbolKind.Ans or SymbolKind.Variable or SymbolKind.OpenParen or SymbolKind.Function,
+            FractionNode or RootNode or LogBaseNode or IntegralNode => true,
+            _ => false,
+        };
+
+        private Expr ParseUnary()
+        {
+            if (PeekIs(SymbolKind.Minus))
+            {
+                _pos++;
+                return new UnaryExpr(UnaryOp.Negate, ParseUnary());
+            }
+            if (PeekIs(SymbolKind.Plus))
+            {
+                _pos++;
+                return ParseUnary();
+            }
+            return ParsePermComb();
+        }
+
+        private Expr ParsePermComb()
+        {
+            var left = ParsePostfix();
+            while (PeekIs(SymbolKind.Permutation) || PeekIs(SymbolKind.Combination))
+            {
+                var op = PeekSymbol!.Kind == SymbolKind.Permutation ? BinaryOp.Permutation : BinaryOp.Combination;
+                _pos++;
+                left = new BinaryExpr(op, left, ParsePostfix());
+            }
+            return left;
+        }
+
+        private Expr ParsePostfix()
+        {
+            var expr = ParsePrimary();
+            while (true)
+            {
+                switch (Peek)
+                {
+                    case SymbolNode { Kind: SymbolKind.Factorial }:
+                        _pos++;
+                        expr = new UnaryExpr(UnaryOp.Factorial, expr);
+                        break;
+                    case PowerNode power:
+                        _pos++;
+                        expr = new BinaryExpr(BinaryOp.Power, expr, Parse(power.Exponent));
+                        break;
+                    case Exp10Node exp10:
+                        _pos++;
+                        var ten = new NumberExpr(new BigRational(10));
+                        expr = new BinaryExpr(BinaryOp.Multiply, expr, new BinaryExpr(BinaryOp.Power, ten, Parse(exp10.Exponent)));
+                        break;
+                    default:
+                        return expr;
+                }
+            }
+        }
+
+        private Expr ParsePrimary()
+        {
+            var node = Peek;
+            switch (node)
+            {
+                case null:
+                    throw new IncompleteExpressionException();
+
+                case SymbolNode { Kind: SymbolKind.Digit or SymbolKind.DecimalPoint }:
+                    return ParseNumber();
+
+                case SymbolNode { Kind: SymbolKind.Pi }:
+                    _pos++;
+                    return new ConstantExpr(ConstantKind.Pi);
+
+                case SymbolNode { Kind: SymbolKind.Euler }:
+                    _pos++;
+                    return new ConstantExpr(ConstantKind.E);
+
+                case SymbolNode { Kind: SymbolKind.Ans }:
+                    _pos++;
+                    return new ConstantExpr(ConstantKind.Ans);
+
+                case SymbolNode { Kind: SymbolKind.Variable }:
+                    _pos++;
+                    return new VariableExpr();
+
+                case SymbolNode { Kind: SymbolKind.OpenParen }:
+                    _pos++;
+                    var inner = ParseExpression();
+                    ConsumeCloseParen();
+                    return inner;
+
+                case SymbolNode { Kind: SymbolKind.Function } fn:
+                    _pos++;
+                    var arg = ParseExpression();
+                    ConsumeCloseParen();
+                    return new FunctionExpr(fn.Function, arg);
+
+                case FractionNode f:
+                    _pos++;
+                    return new BinaryExpr(BinaryOp.Divide, Parse(f.Numerator), Parse(f.Denominator));
+
+                case RootNode r:
+                    _pos++;
+                    return new RootExpr(r.Index is null ? null : Parse(r.Index), Parse(r.Radicand));
+
+                case LogBaseNode l:
+                    _pos++;
+                    return new LogBaseExpr(Parse(l.Base), Parse(l.Argument));
+
+                case IntegralNode integral:
+                    _pos++;
+                    return new IntegralExpr(Parse(integral.Lower), Parse(integral.Upper), Parse(integral.Integrand));
+
+                case SymbolNode { Kind: SymbolKind.CloseParen }:
+                    // "()" or "(+)" style holes are still being typed; anything else is a real error.
+                    throw _pos > 0 && _row[_pos - 1] is SymbolNode { IsOpener: true }
+                        ? new IncompleteExpressionException()
+                        : new SyntaxErrorException("Unexpected ')'");
+
+                case SymbolNode { Kind: SymbolKind.Text } t:
+                    throw new SyntaxErrorException($"'{t.Text}' is not an expression");
+
+                default:
+                    throw new SyntaxErrorException($"Unexpected '{node}'");
+            }
+        }
+
+        private void ConsumeCloseParen()
+        {
+            if (AtEnd) return; // implicit close at end of input
+            if (PeekIs(SymbolKind.CloseParen))
+            {
+                _pos++;
+                return;
+            }
+            throw new SyntaxErrorException($"Expected ')' before '{Peek}'");
+        }
+
+        private Expr ParseNumber()
+        {
+            var text = new System.Text.StringBuilder();
+            int points = 0;
+            while (Peek is SymbolNode { Kind: SymbolKind.Digit or SymbolKind.DecimalPoint } s)
+            {
+                if (s.Kind == SymbolKind.DecimalPoint) points++;
+                text.Append(s.Text);
+                _pos++;
+            }
+            if (points > 1) throw new SyntaxErrorException("Number has more than one decimal point");
+            if (text.Length == 1 && points == 1) throw new IncompleteExpressionException("Lone decimal point");
+            return new NumberExpr(BigRational.Parse(text.ToString()));
+        }
+    }
+}

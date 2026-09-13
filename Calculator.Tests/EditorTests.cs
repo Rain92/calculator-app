@@ -1,0 +1,312 @@
+using Calculator.Core.Editing;
+using Calculator.Core.Evaluation;
+using Xunit;
+using static Calculator.Tests.TestHelpers;
+
+namespace Calculator.Tests;
+
+/// <summary>Cursor navigation, template insertion, fraction wrapping and backspace on the tree editor.</summary>
+public class EditorTests
+{
+    private static MathEditor Typed(string digits)
+    {
+        var e = new MathEditor();
+        foreach (char c in digits) Type(e, c);
+        return e;
+    }
+
+    private static void Type(MathEditor e, char c)
+    {
+        switch (c)
+        {
+            case '+': e.Insert(SymbolNode.Operator(SymbolKind.Plus)); break;
+            case '-': e.Insert(SymbolNode.Operator(SymbolKind.Minus)); break;
+            case '*': e.Insert(SymbolNode.Operator(SymbolKind.Times)); break;
+            case '(': e.Insert(SymbolNode.Operator(SymbolKind.OpenParen)); break;
+            case ')': e.Insert(SymbolNode.Operator(SymbolKind.CloseParen)); break;
+            case '.': e.Insert(SymbolNode.Point()); break;
+            case '/': e.InsertFraction(); break;
+            case '>': e.MoveRight(); break;
+            case '<': e.MoveLeft(); break;
+            case 'B': e.Backspace(); break;
+            case 's': { var r = new RootNode(false); e.InsertTemplate(r, r.Radicand); break; }
+            default: e.Insert(SymbolNode.Digit(c)); break;
+        }
+    }
+
+    [Fact]
+    public void InsertBuildsRowInOrder() => Assert.Equal("2+3", Text(Typed("2+3")));
+
+    [Fact]
+    public void CursorMovesBetweenSymbols()
+    {
+        var e = Typed("2+3");
+        Type(e, '<'); Type(e, '<'); Type(e, '*'); Type(e, '>'); Type(e, '4');
+        Assert.Equal("2*+43", Text(e));
+    }
+
+    [Fact]
+    public void InsertAtStartPrepends()
+    {
+        var e = Typed("3<2");
+        Assert.Equal("23", Text(e));
+    }
+
+    [Fact]
+    public void BackspaceRemovesSymbol()
+    {
+        var e = Typed("2+3B");
+        Assert.Equal("2+", Text(e));
+        Assert.Equal(2, e.Cursor.Index);
+    }
+
+    [Fact]
+    public void FunctionSymbolIsAtomic()
+    {
+        var e = new MathEditor();
+        e.Insert(SymbolNode.Func(FunctionKind.Log10));
+        Assert.Equal("log10(", Text(e));
+        e.Backspace();
+        Assert.True(e.IsEmpty);
+    }
+
+    // ----- fractions -----
+
+    [Fact]
+    public void DivideWrapsPrecedingOperandIntoNumerator()
+    {
+        var e = Typed("2/3");
+        Assert.Equal("frac(2,3)", Text(e));
+    }
+
+    [Fact]
+    public void DivideWrapsWholeProductChain_TheDisplayExample()
+    {
+        // 2 √ 3 ▶ ÷ 3 ▶ + 6 ÷ 3 √ 3   →   2√3/3 + 6/(3√3)
+        var e = Typed("2s3>/3>+6/3s3");
+        Assert.Equal("frac(2sqrt(3),3)+frac(6,3sqrt(3))", Text(e));
+        var value = new Evaluator(true).Evaluate(e.Root);
+        Assert.Equal("4/3√3", value.Exact!.ToString());
+    }
+
+    [Fact]
+    public void DivideWithNothingOnLeftInsertsEmptyFractionInNumerator()
+    {
+        var e = Typed("/");
+        Assert.Equal("frac(▢,▢)", Text(e));
+        Type(e, '1'); Type(e, '>'); Type(e, '2');
+        Assert.Equal("frac(1,2)", Text(e));
+    }
+
+    [Fact]
+    public void DivideStopsAtAdditiveOperator()
+    {
+        Assert.Equal("1+frac(2,▢)", Text(Typed("1+2/")));
+        Assert.Equal("1-frac(2,▢)", Text(Typed("1-2/")));
+    }
+
+    [Fact]
+    public void DivideRespectsBrackets()
+    {
+        Assert.Equal("frac((1+2),▢)", Text(Typed("(1+2)/")));
+        Assert.Equal("(1+frac(2,▢)", Text(Typed("(1+2/")));
+        var e = new MathEditor();
+        e.Insert(SymbolNode.Func(FunctionKind.Sin));
+        Type(e, '3'); Type(e, '0'); Type(e, '/');
+        Assert.Equal("sin(frac(30,▢)", Text(e));
+    }
+
+    [Fact]
+    public void DivideAfterOperatorDoesNotWrap()
+    {
+        Assert.Equal("2*frac(▢,▢)", Text(Typed("2*/")));
+    }
+
+    [Fact]
+    public void DivideChainsLeftAssociatively()
+    {
+        var e = Typed("2/3>/4");
+        Assert.Equal("frac(frac(2,3),4)", Text(e));
+        Assert.Equal(1.0 / 6, new Evaluator(true).Evaluate(e.Root).ToDouble(), 12);
+    }
+
+    // ----- traversal through templates -----
+
+    [Fact]
+    public void RightTraversesNumeratorThenDenominatorThenExits()
+    {
+        var e = Typed("1/2");
+        var frac = (FractionNode)e.Root[0];
+        e.MoveToStart();
+        e.MoveRight();
+        Assert.Equal(new Cursor(frac.Numerator, 0), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(frac.Numerator, 1), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(frac.Denominator, 0), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(frac.Denominator, 1), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(e.Root, 1), e.Cursor);
+        e.MoveRight();
+        Assert.Equal(new Cursor(e.Root, 1), e.Cursor); // end of document
+    }
+
+    [Fact]
+    public void LeftTraversesDenominatorThenNumeratorThenExits()
+    {
+        var e = Typed("1/2");
+        var frac = (FractionNode)e.Root[0];
+        e.MoveToEnd();
+        e.MoveLeft();
+        Assert.Equal(new Cursor(frac.Denominator, 1), e.Cursor);
+        e.MoveLeft(); e.MoveLeft();
+        Assert.Equal(new Cursor(frac.Numerator, 1), e.Cursor);
+        e.MoveLeft(); e.MoveLeft();
+        Assert.Equal(new Cursor(e.Root, 0), e.Cursor);
+    }
+
+    [Fact]
+    public void TypingAfterExitingFractionLandsAfterIt()
+    {
+        var e = Typed("1/2>+3");
+        Assert.Equal("frac(1,2)+3", Text(e));
+    }
+
+    // ----- backspace around templates -----
+
+    [Fact]
+    public void BackspaceOnEmptyFractionRemovesIt()
+    {
+        var e = Typed("/");
+        e.Backspace();               // at numerator start, all boxes empty → gone
+        Assert.True(e.IsEmpty);
+    }
+
+    [Fact]
+    public void BackspaceAfterFilledFractionEntersDenominator()
+    {
+        var e = Typed("1/2>");
+        e.Backspace();
+        var frac = (FractionNode)e.Root[0];
+        Assert.Equal(new Cursor(frac.Denominator, 1), e.Cursor);
+        e.Backspace();
+        Assert.Equal("frac(1,▢)", Text(e));
+    }
+
+    [Fact]
+    public void BackspaceAtStartOfFilledBoxStepsOutWithoutDeleting()
+    {
+        var e = Typed("1/2");
+        e.MoveLeft();                // denominator start
+        e.Backspace();
+        Assert.Equal(new Cursor(e.Root, 0), e.Cursor);
+        Assert.Equal("frac(1,2)", Text(e));
+    }
+
+    // ----- templates -----
+
+    [Fact]
+    public void SqrtTemplate()
+    {
+        var e = Typed("s");
+        Assert.Equal("sqrt(▢)", Text(e));
+        Type(e, '2');
+        Assert.Equal("sqrt(2)", Text(e));
+        Type(e, '>'); Type(e, '+'); Type(e, '1');
+        Assert.Equal("sqrt(2)+1", Text(e));
+    }
+
+    [Fact]
+    public void NthRootTemplateFillsIndexThenRadicand()
+    {
+        var e = new MathEditor();
+        var root = new RootNode(withIndex: true);
+        e.InsertTemplate(root, root.Index);
+        Type(e, '3'); Type(e, '>'); Type(e, '8');
+        Assert.Equal("root(3,8)", Text(e));
+        Assert.Equal(2.0, new Evaluator(true).Evaluate(e.Root).ToDouble());
+    }
+
+    [Fact]
+    public void NthRootMultiDigitIndex()
+    {
+        var e = new MathEditor();
+        var root = new RootNode(withIndex: true);
+        e.InsertTemplate(root, root.Index);
+        Type(e, '1'); Type(e, '0'); Type(e, '>');
+        foreach (char c in "1024") Type(e, c);
+        Assert.Equal("root(10,1024)", Text(e));
+        Assert.Equal(2.0, new Evaluator(true).Evaluate(e.Root).ToDouble());
+    }
+
+    [Fact]
+    public void LogBaseTemplate()
+    {
+        var e = new MathEditor();
+        var log = new LogBaseNode();
+        e.InsertTemplate(log, log.Base);
+        Assert.Equal("logbase(▢,▢)", Text(e));
+        Type(e, '2'); Type(e, '>'); Type(e, '8');
+        Assert.Equal("logbase(2,8)", Text(e));
+        Assert.Equal(3.0, new Evaluator(true).Evaluate(e.Root).ToDouble());
+    }
+
+    [Fact]
+    public void LogBaseCanBeFilledValueFirst()
+    {
+        var e = new MathEditor();
+        var log = new LogBaseNode();
+        e.InsertTemplate(log, log.Base);
+        Type(e, '>'); Type(e, '8'); Type(e, '<'); Type(e, '<'); Type(e, '2');
+        Assert.Equal("logbase(2,8)", Text(e));
+    }
+
+    [Fact]
+    public void PowerTemplate()
+    {
+        var e = Typed("2");
+        var p = new PowerNode();
+        e.InsertTemplate(p, p.Exponent);
+        Type(e, '3');
+        Assert.Equal("2^(3)", Text(e));
+        Type(e, '>'); Type(e, '+'); Type(e, '1');
+        Assert.Equal("2^(3)+1", Text(e));
+        Assert.Equal(9.0, new Evaluator(true).Evaluate(e.Root).ToDouble());
+    }
+
+    [Fact]
+    public void Exp10Template()
+    {
+        var e = Typed("1");
+        var x = new Exp10Node();
+        e.InsertTemplate(x, x.Exponent);
+        Type(e, '3');
+        Assert.Equal("1E(3)", Text(e));
+        Assert.Equal(1000.0, new Evaluator(true).Evaluate(e.Root).ToDouble());
+    }
+
+    [Fact]
+    public void AllCursorPositionsCoverEveryBox()
+    {
+        var e = Typed("1/2");
+        Assert.Equal(6, e.AllCursorPositions().Count()); // root: 2, numerator: 2, denominator: 2
+    }
+
+    [Fact]
+    public void SetCursorIgnoresForeignRows()
+    {
+        var e = Typed("12");
+        e.SetCursor(new Cursor(new MathRow(), 0));
+        Assert.Equal(new Cursor(e.Root, 2), e.Cursor);
+        e.SetCursor(new Cursor(e.Root, 99));
+        Assert.Equal(2, e.Cursor.Index);
+    }
+
+    [Fact]
+    public void TextRoundTrip()
+    {
+        const string text = "frac(2sqrt(3),3)+root(3,8)-logbase(2,8)*2^(3)+1E(-2)+sin(π)";
+        Assert.Equal(text, Text(MathText.Parse(text)));
+    }
+}

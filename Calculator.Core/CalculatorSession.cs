@@ -1,0 +1,275 @@
+using Calculator.Core.Display;
+using Calculator.Core.Editing;
+using Calculator.Core.Evaluation;
+using Calculator.Core.Numerics;
+
+namespace Calculator.Core;
+
+/// <summary>
+/// The calculator's UI-independent controller: owns the editor, the angle mode, the last answer
+/// and the S⇔D display mode, and maps every key of the keypad to an edit. The page only wires
+/// buttons to these methods and renders <see cref="Editor"/> and <see cref="ResultRow"/>.
+/// </summary>
+public sealed class CalculatorSession
+{
+    private bool _fresh; // a result was just shown; the next key starts a new expression
+
+    public MathEditor Editor { get; } = new();
+    public bool UseRadians { get; set; } = true;
+
+    /// <summary>D mode (decimal) when true, S mode (symbolic) when false. Toggled by S⇔D.</summary>
+    public bool ShowDecimal { get; private set; }
+
+    /// <summary>The last committed answer (Ans). Zero before the first "=".</summary>
+    public Value Answer { get; private set; } = Value.Zero;
+
+    /// <summary>The committed result currently on screen, or null while editing.</summary>
+    public Value? Result { get; private set; }
+
+    public string? Error { get; private set; }
+    public bool HasCommittedResult => Result is not null;
+
+    // ----- entry -----
+
+    private void BeginInput(bool continuesAnswer)
+    {
+        Error = null;
+        if (!_fresh) return;
+        _fresh = false;
+        Result = null;
+        Editor.Clear();
+        if (continuesAnswer) Editor.Insert(SymbolNode.Ans());
+    }
+
+    public void Digit(char c) { BeginInput(false); Editor.Insert(SymbolNode.Digit(c)); }
+    public void DecimalPoint() { BeginInput(false); Editor.Insert(SymbolNode.Point()); }
+    public void Pi() { BeginInput(false); Editor.Insert(SymbolNode.Pi()); }
+    public void Euler() { BeginInput(false); Editor.Insert(SymbolNode.Euler()); }
+    public void Ans() { BeginInput(false); Editor.Insert(SymbolNode.Ans()); }
+    /// <summary>The integration variable X (SHIFT + π).</summary>
+    public void Variable() { BeginInput(false); Editor.Insert(SymbolNode.Variable()); }
+    public void OpenParen() { BeginInput(false); Editor.Insert(SymbolNode.Operator(SymbolKind.OpenParen)); }
+    public void CloseParen() { BeginInput(false); Editor.Insert(SymbolNode.Operator(SymbolKind.CloseParen)); }
+    public void Function(FunctionKind function) { BeginInput(false); Editor.Insert(SymbolNode.Func(function)); }
+
+    public void Add() => BinaryOperator(SymbolKind.Plus);
+    public void Subtract() => BinaryOperator(SymbolKind.Minus);
+    public void Multiply() => BinaryOperator(SymbolKind.Times);
+    public void Permutation() => BinaryOperator(SymbolKind.Permutation);
+    public void Combination() => BinaryOperator(SymbolKind.Combination);
+
+    private void BinaryOperator(SymbolKind kind)
+    {
+        BeginInput(true);
+        Editor.Insert(SymbolNode.Operator(kind));
+    }
+
+    /// <summary>÷ builds a stacked fraction from the operand on the left (see <see cref="MathEditor.InsertFraction"/>).</summary>
+    public void Divide()
+    {
+        BeginInput(true);
+        Editor.InsertFraction();
+    }
+
+    public void Factorial()
+    {
+        BeginInput(true);
+        Editor.Insert(SymbolNode.Operator(SymbolKind.Factorial));
+    }
+
+    public void Square() => FixedPower("2");
+    public void Cube() => FixedPower("3");
+    public void Reciprocal() => FixedPower("-1");
+
+    private void FixedPower(string exponent)
+    {
+        BeginInput(true);
+        var power = new PowerNode();
+        foreach (char c in exponent)
+            power.Exponent.Add(c == '-' ? SymbolNode.Operator(SymbolKind.Minus) : SymbolNode.Digit(c));
+        Editor.Insert(power);
+    }
+
+    /// <summary>xⁿ: an empty superscript box with the cursor inside.</summary>
+    public void Power()
+    {
+        BeginInput(true);
+        var power = new PowerNode();
+        Editor.InsertTemplate(power, power.Exponent);
+    }
+
+    /// <summary>×10ⁿ: exponent box with the cursor inside.</summary>
+    public void Exp10()
+    {
+        BeginInput(true);
+        var node = new Exp10Node();
+        Editor.InsertTemplate(node, node.Exponent);
+    }
+
+    public void Sqrt()
+    {
+        BeginInput(false);
+        var root = new RootNode(withIndex: false);
+        Editor.InsertTemplate(root, root.Radicand);
+    }
+
+    public void CubeRoot()
+    {
+        BeginInput(false);
+        var root = new RootNode(withIndex: true);
+        root.Index!.Add(SymbolNode.Digit('3'));
+        Editor.InsertTemplate(root, root.Radicand);
+    }
+
+    /// <summary>ⁿ√: cursor starts in the index box; ▶ moves into the radicand.</summary>
+    public void NthRoot()
+    {
+        BeginInput(false);
+        var root = new RootNode(withIndex: true);
+        Editor.InsertTemplate(root, root.Index);
+    }
+
+    public void LogBase()
+    {
+        BeginInput(false);
+        var log = new LogBaseNode();
+        Editor.InsertTemplate(log, log.Base);
+    }
+
+    /// <summary>∫: cursor starts in the integrand; ▶ then moves to the lower and upper bounds.</summary>
+    public void Integral()
+    {
+        BeginInput(false);
+        var integral = new IntegralNode();
+        Editor.InsertTemplate(integral, integral.Integrand);
+    }
+
+    public void Log() => Function(FunctionKind.Log10);
+    public void Ln() => Function(FunctionKind.Ln);
+
+    /// <summary>10ˣ: "10" followed by an empty superscript with the cursor inside.</summary>
+    public void TenPower()
+    {
+        BeginInput(false);
+        Editor.Insert(SymbolNode.Digit('1'));
+        Editor.Insert(SymbolNode.Digit('0'));
+        var power = new PowerNode();
+        Editor.InsertTemplate(power, power.Exponent);
+    }
+
+    /// <summary>eˣ: "e" followed by an empty superscript with the cursor inside.</summary>
+    public void EPower()
+    {
+        BeginInput(false);
+        Editor.Insert(SymbolNode.Euler());
+        var power = new PowerNode();
+        Editor.InsertTemplate(power, power.Exponent);
+    }
+
+    // ----- editing -----
+
+    public void Delete()
+    {
+        Error = null;
+        if (_fresh) ResumeEditing();
+        Editor.Backspace();
+    }
+
+    public void Clear()
+    {
+        Editor.Clear();
+        Result = null;
+        Error = null;
+        _fresh = false;
+        ShowDecimal = false;
+    }
+
+    /// <summary>◀ — after a result this re-opens the expression with the cursor at its end.</summary>
+    public void Left()
+    {
+        if (_fresh) { ResumeEditing(); Editor.MoveToEnd(); return; }
+        Editor.MoveLeft();
+    }
+
+    /// <summary>▶ — after a result this re-opens the expression with the cursor at its start.</summary>
+    public void Right()
+    {
+        if (_fresh) { ResumeEditing(); Editor.MoveToStart(); return; }
+        Editor.MoveRight();
+    }
+
+    public void SetCursor(Cursor cursor)
+    {
+        if (_fresh) ResumeEditing();
+        Editor.SetCursor(cursor);
+    }
+
+    private void ResumeEditing()
+    {
+        _fresh = false;
+        Result = null;
+        Error = null;
+    }
+
+    // ----- evaluation -----
+
+    /// <summary>"=": evaluate, store Ans, and show the result — symbolic unless the input used a decimal point.</summary>
+    public void Evaluate()
+    {
+        Error = null;
+        if (Editor.IsEmpty) return;
+        try
+        {
+            var value = new Evaluator(UseRadians, Answer).Evaluate(Editor.Root);
+            Result = value;
+            Answer = value;
+            ShowDecimal = ContainsDecimalPoint(Editor.Root);
+            _fresh = true;
+            Editor.MoveToEnd();
+        }
+        catch (CalculatorException ex)
+        {
+            Result = null;
+            Error = ex.DisplayText;
+            _fresh = false;
+        }
+    }
+
+    /// <summary>S⇔D: flip between the symbolic and decimal form of the result (evaluating first if needed).</summary>
+    public void ToggleDisplayMode()
+    {
+        if (Result is null)
+        {
+            Evaluate();
+            if (Result is null) return;
+        }
+        ShowDecimal = !ShowDecimal;
+    }
+
+    /// <summary>Live value of the expression being typed, or null while it is incomplete/invalid.</summary>
+    public Value? Preview()
+    {
+        if (Editor.IsEmpty) return null;
+        try
+        {
+            return new Evaluator(UseRadians, Answer).Evaluate(Editor.Root);
+        }
+        catch (CalculatorException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>What the result area should show right now; null for nothing.</summary>
+    public MathRow? ResultRow()
+    {
+        if (Error is not null) return ValueFormatter.TextRow(Error);
+        if (Result is { } result) return ValueFormatter.ToRow(result, ShowDecimal);
+        if (Editor.IsEmpty) return ValueFormatter.DecimalRow(0);
+        var preview = Preview();
+        return preview is { } p ? ValueFormatter.ToRow(p, ContainsDecimalPoint(Editor.Root)) : null;
+    }
+
+    private static bool ContainsDecimalPoint(MathRow root)
+        => root.DescendantRows().Any(r => r.Items.Any(n => n is SymbolNode { Kind: SymbolKind.DecimalPoint }));
+}

@@ -20,7 +20,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto">
                 <HorizontalStackLayout Spacing="14">
                     <Label x:Name="LblAngleMode" Text="RAD" TextColor="White" FontSize="11" FontAttributes="Bold"/>
-                    <Label x:Name="LblMemIndicator" Text="" TextColor="White" FontSize="11" FontAttributes="Bold"/>
+                    <Label x:Name="LblDisplayMode" Text="S" TextColor="White" FontSize="11" FontAttributes="Bold"/>
                 </HorizontalStackLayout>
                 <HorizontalStackLayout Grid.Column="2" Spacing="10" VerticalOptions="Center">
                     <Label x:Name="LblShiftIndicator" Text="" TextColor="#FFD700" FontSize="11" FontAttributes="Bold"/>
@@ -29,47 +29,26 @@
             </Grid>
         </Border>
 
-        <!-- Display: fills whatever the keypad doesn't need. MinimumHeightRequest is
-             just a floor for very small screens. -->
+        <!-- Display: fills whatever the keypad doesn't need. The expression and the result are
+             both MathView controls, which draw real 2D mathematics (stacked fractions, radicals
+             with a vinculum, raised exponents) from the Core layout engine. -->
         <Border Grid.Row="1" BackgroundColor="#D4E8D4" Stroke="#7A9B7A" StrokeThickness="1.5"
-                Padding="18,14" Margin="0,2,0,8" MinimumHeightRequest="150">
+                Padding="10,8" Margin="0,2,0,8" MinimumHeightRequest="170">
             <Border.StrokeShape>
                 <RoundRectangle CornerRadius="6"/>
             </Border.StrokeShape>
             <Border.Shadow>
                 <Shadow Brush="#000000" Offset="0,3" Radius="6" Opacity="0.4"/>
             </Border.Shadow>
-            <Grid RowDefinitions="Auto,*,Auto">
-                <!-- The expression line is wrapped in a single-cell Grid that stacks the real
-                     label, an invisible measurement label, and the caret overlay at the same
-                     spot (z-order = document order: label on the bottom). The caret is a thin
-                     BoxView positioned via TranslationX — a render transform that shifts the bar
-                     without taking any space in the text flow, so blinking on/off never shifts
-                     the glyphs around it. LblExpressionMeasure carries the same FormattedString
-                     but Opacity=0; it exists only so we can drive a VisualElement.Measure on each
-                     span to map cursor index → pixel x, and touch x → token index. It renders
-                     nothing and is InputTransparent. -->
-                <Grid x:Name="ExpressionHost" Grid.Row="0" HorizontalOptions="Fill" VerticalOptions="Start">
-                    <Label x:Name="LblExpression" Text="" FontSize="24" TextColor="#2A2A2A"
-                           LineBreakMode="TailTruncation">
-                        <Label.GestureRecognizers>
-                            <!-- PointerGestureRecognizer (not Tap) so we get the touch POSITION via
-                                 PointerEventArgs.GetPosition — TapGestureRecognizer.Tapped gives a
-                                 TappedEventArgs with no position in MAUI. Supported on Android/iOS/
-                                 MacCatalyst/Windows. PointerPressed fires on touch-down. -->
-                            <PointerGestureRecognizer PointerPressed="OnExpressionPointerPressed"/>
-                        </Label.GestureRecognizers>
-                    </Label>
-                    <Label x:Name="LblExpressionMeasure" Text="" FontSize="24"
-                           Opacity="0" InputTransparent="True"
-                           LineBreakMode="TailTruncation"/>
-                    <BoxView x:Name="CaretOverlay" Color="#2A2A2A"
-                             WidthRequest="2" HeightRequest="26"
-                             IsVisible="False" InputTransparent="True"
-                             HorizontalOptions="Start" VerticalOptions="Start"/>
-                </Grid>
-                <Label x:Name="LblResult" Text="0" FontSize="44" TextColor="#3A3A3A"
-                       Grid.Row="2" HorizontalOptions="End" VerticalOptions="End" FontAttributes="Bold"/>
+            <Grid RowDefinitions="*,Auto" RowSpacing="2">
+                <!-- Input line: left aligned, scrolls horizontally to keep the caret visible,
+                     shrinks only when a deeply nested expression gets too tall. -->
+                <controls:MathView x:Name="ExpressionView" Grid.Row="0" FontSize="28"
+                                   MinimumHeightRequest="76" BackgroundColor="Transparent"/>
+                <!-- Result: right aligned, scaled to fit its box. -->
+                <controls:MathView x:Name="ResultView" Grid.Row="1" FontSize="36" HeightRequest="88"
+                                   AlignRight="True" ShrinkToFit="True" VerticalContentAlignment="Center"
+                                   BackgroundColor="Transparent"/>
             </Grid>
         </Border>
 
@@ -95,6 +74,8 @@
                         ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnCursorLeft" ButtonHeight="44"/>
                 <controls:CalcButton Grid.Column="3" ButtonText="▶" ButtonFontSize="14"
                         ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnCursorRight" ButtonHeight="44"/>
+                <controls:CalcButton Grid.Column="4" ButtonText="S⇔D" ButtonFontSize="11" IsBold="True"
+                        ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnToggleDisplayClicked" ButtonHeight="44"/>
                 <controls:CalcButton Grid.Column="5" ButtonText="MODE" ButtonFontSize="10"
                         ButtonBackgroundColor="#484848" ButtonTextColor="White" Clicked="OnModeClicked" ButtonHeight="44"/>
             </Grid>
@@ -103,16 +84,17 @@
                  labels; the standard gutter stays above it so it can't be misread as
                  belonging to the row above. Empty labels removed — empty cells are free. -->
             <Grid Grid.Row="2" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
+                <Label Grid.Column="1" Text="x³" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="3" Text="10ˣ" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="4" Text="eˣ"  TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
             </Grid>
 
-            <!-- Row 2: x², x³, xⁿ, Log, ln, logₐx -->
+            <!-- Row 2: ∫dx, x² (SHIFT: x³), xⁿ, Log, ln, logₐx -->
             <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
-                <controls:CalcButton Grid.Column="0" ButtonText="x²" ButtonFontSize="13"
+                <controls:CalcButton Grid.Column="0" ButtonText="∫dx" ButtonFontSize="14"
+                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnIntegralClicked" ButtonHeight="46"/>
+                <controls:CalcButton Grid.Column="1" ButtonText="x²" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSquareClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="x³" ButtonFontSize="13"
-                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnCubeClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="2" ButtonText="xⁿ" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnPowerClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="3" ButtonText="Log" ButtonFontSize="12"
@@ -157,9 +139,9 @@
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnTanClicked" ButtonHeight="46"/>
             </Grid>
 
-            <!-- Caption D: Placehoder -->
+            <!-- Caption D: X (the integration variable) sits on SHIFT + π -->
             <Grid Grid.Row="6" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
-                    <Label Grid.Column="0" Text="" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+                    <Label Grid.Column="4" Text="X" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
             </Grid>
 
             <!-- Row 4: nPr, nCr, (, ), π, e -->
