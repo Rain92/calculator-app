@@ -1,4 +1,3 @@
-using Calculator.Controls;
 using Calculator.Core;
 using Calculator.Core.Editing;
 
@@ -24,9 +23,6 @@ public partial class MainPage : ContentPage
     private static readonly Color ErrorColor = Color.FromArgb("#B00020");
     private static readonly Color PanelColor = Color.FromArgb("#D4E8D4");
 
-    // Every key on the pad, so the SHIFT/hyp state can be pushed to all of them at once.
-    private readonly List<CalcButton> _keys = new();
-
     public MainPage()
     {
         InitializeComponent();
@@ -36,25 +32,8 @@ public partial class MainPage : ContentPage
         ResultView.PlaceholderColor = PlaceholderColor;
         ResultView.ScrollHintBackground = PanelColor;
         ExpressionView.CaretRequested += OnCaretRequested;
-        CollectKeys(Content, _keys);
         UpdateDisplay();
         StartBlinkTimer();
-    }
-
-    private static void CollectKeys(IView? view, List<CalcButton> keys)
-    {
-        switch (view)
-        {
-            case CalcButton key:
-                keys.Add(key);
-                break;
-            case Microsoft.Maui.ILayout layout:
-                foreach (var child in layout) CollectKeys(child, keys);
-                break;
-            case IContentView content:
-                CollectKeys(content.Content as IView, keys);
-                break;
-        }
     }
 
     // ===== Display =====
@@ -90,16 +69,7 @@ public partial class MainPage : ContentPage
         LblDisplayMode.Text = _session.ShowDecimal ? "D" : "S";
         BtnAngle.ButtonText = _session.UseRadians ? "RAD" : "DEG";
 
-        // Show the modifier state on the keys: affected keys display the function a press will
-        // perform, and the modifier keys themselves light up while latched.
-        var modifier = (_shiftActive, _hypActive) switch
-        {
-            (true, true) => KeyModifier.ShiftHyp,
-            (true, false) => KeyModifier.Shift,
-            (false, true) => KeyModifier.Hyp,
-            _ => KeyModifier.None,
-        };
-        foreach (var key in _keys) key.ActiveModifier = modifier;
+        // The modifier keys light up while latched; the other keys are left as they are.
         BtnShift.IsLatched = _shiftActive;
         BtnHyp.IsLatched = _hypActive;
     }
@@ -138,7 +108,7 @@ public partial class MainPage : ContentPage
         switch (GetButtonText(sender))
         {
             case "×": _session.Multiply(); break;
-            case "÷": _session.Divide(); break;   // builds a stacked fraction
+            case "÷": _session.Divide(); break;
             case "−": _session.Subtract(); break;
             case "+": _session.Add(); break;
         }
@@ -173,16 +143,17 @@ public partial class MainPage : ContentPage
 
     // ===== Cursor =====
 
+    // ◀ / ▶ move the cursor; with SHIFT they step through the history of evaluated expressions.
     private void OnCursorLeft(object? sender, EventArgs e)
     {
-        _session.Left();
-        UpdateDisplay();
+        if (_shiftActive) _session.HistoryBack(); else _session.Left();
+        ResetShift();
     }
 
     private void OnCursorRight(object? sender, EventArgs e)
     {
-        _session.Right();
-        UpdateDisplay();
+        if (_shiftActive) _session.HistoryForward(); else _session.Right();
+        ResetShift();
     }
 
     // A tap on the expression moves the cursor to the nearest position, including into
@@ -237,15 +208,31 @@ public partial class MainPage : ContentPage
         ResetShift();
     }
 
+    // ∫dx key; SHIFT gives d/dx.
     private void OnIntegralClicked(object? sender, EventArgs e)
     {
-        _session.Integral();
+        if (_shiftActive) _session.Derivative(); else _session.Integral();
         ResetShift();
     }
 
+    // Fraction key: wraps the operand on its left into a stacked fraction (÷ stays inline).
+    private void OnFractionClicked(object? sender, EventArgs e)
+    {
+        _session.Fraction();
+        ResetShift();
+    }
+
+    // Σ key; SHIFT gives Π.
+    private void OnSumClicked(object? sender, EventArgs e)
+    {
+        if (_shiftActive) _session.Product(); else _session.Sum();
+        ResetShift();
+    }
+
+    // xⁿ key; SHIFT gives its inverse ⁿ√.
     private void OnPowerClicked(object? sender, EventArgs e)
     {
-        _session.Power();
+        if (_shiftActive) _session.NthRoot(); else _session.Power();
         ResetShift();
     }
 
@@ -262,12 +249,6 @@ public partial class MainPage : ContentPage
         ResetShift();
     }
 
-    private void OnNthRootClicked(object? sender, EventArgs e)
-    {
-        _session.NthRoot();
-        ResetShift();
-    }
-
     // nPr key; SHIFT gives nCr.
     private void OnNprClicked(object? sender, EventArgs e)
     {
@@ -275,11 +256,6 @@ public partial class MainPage : ContentPage
         ResetShift();
     }
 
-    private void OnAbsClicked(object? sender, EventArgs e)
-    {
-        _session.Abs();
-        ResetShift();
-    }
 
     // ===== Constants and specials =====
 
@@ -308,16 +284,18 @@ public partial class MainPage : ContentPage
         UpdateDisplay();
     }
 
+    // ( key; SHIFT gives |x|.
     private void OnOpenParenClicked(object? sender, EventArgs e)
     {
-        _session.OpenParen();
-        UpdateDisplay();
+        if (_shiftActive) _session.Abs(); else _session.OpenParen();
+        ResetShift();
     }
 
+    // ) key; SHIFT gives the postfix %.
     private void OnCloseParenClicked(object? sender, EventArgs e)
     {
-        _session.CloseParen();
-        UpdateDisplay();
+        if (_shiftActive) _session.Percent(); else _session.CloseParen();
+        ResetShift();
     }
 
     // ===== Mode controls =====

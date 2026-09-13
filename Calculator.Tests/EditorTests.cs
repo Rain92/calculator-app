@@ -184,14 +184,25 @@ public class EditorTests
     }
 
     [Fact]
-    public void BackspaceAfterFilledFractionEntersDenominator()
+    public void BackspaceAfterFilledFractionRemovesTheWholeFraction()
     {
-        var e = Typed("1/2>");
+        var e = Typed("3+1/2>");
         e.Backspace();
-        var frac = (FractionNode)e.Root[0];
-        Assert.Equal(new Cursor(frac.Denominator, 1), e.Cursor);
-        e.Backspace();
-        Assert.Equal("frac(1,▢)", Text(e));
+        Assert.Equal("3+", Text(e));
+        Assert.Equal(new Cursor(e.Root, 2), e.Cursor);
+    }
+
+    [Fact]
+    public void BackspaceAfterFilledCompositesRemovesThem()
+    {
+        foreach (var text in new[] { "sqrt(2)", "root(3,8)", "logbase(2,8)", "2^(3)", "1E(3)", "abs(-1)", "integral(0,1,X)", "sum(1,3,X)", "deriv(1,X)" })
+        {
+            var e = new MathEditor();
+            e.Load(MathText.Parse(text));     // cursor at the end, after the composite
+            e.Backspace();
+            Assert.True(e.Root.Count < MathText.Parse(text).Count, $"{text}: composite not removed");
+            Assert.Equal(new Cursor(e.Root, e.Root.Count), e.Cursor);
+        }
     }
 
     [Fact]

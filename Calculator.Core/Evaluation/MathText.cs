@@ -5,7 +5,8 @@ namespace Calculator.Core.Evaluation;
 
 /// <summary>
 /// Linear text form of an editor tree, used by tests and debugging: "2+3*4", "sqrt(2)",
-/// "nthroot(3,8)", "frac(1,2)", "2^3", "1.5E-2", "logbase(2,8)", "npr(8,2)". The app itself
+/// "nthroot(3,8)", "frac(1,2)", "2^3", "1.5E-2", "logbase(2,8)", "npr(8,2)", "50%",
+/// "sum(1,10,X)", "prod(1,5,X)", "deriv(2,X^2)", "integral(0,1,X)". The app itself
 /// never goes through text — buttons build the tree directly — but a readable round-trip makes
 /// the parser and editor easy to assert against.
 /// </summary>
@@ -51,7 +52,7 @@ public static class MathText
                     case '-': case '−': row.Add(SymbolNode.Operator(SymbolKind.Minus)); _i++; continue;
                     case '*': case '×': row.Add(SymbolNode.Operator(SymbolKind.Times)); _i++; continue;
                     case '/': case '÷': row.Add(SymbolNode.Operator(SymbolKind.Divide)); _i++; continue;
-                    case '%': row.Add(SymbolNode.Operator(SymbolKind.Modulo)); _i++; continue;
+                    case '%': row.Add(SymbolNode.Operator(SymbolKind.Percent)); _i++; continue;
                     case '!': row.Add(SymbolNode.Operator(SymbolKind.Factorial)); _i++; continue;
                     case '(': row.Add(SymbolNode.Operator(SymbolKind.OpenParen)); _i++; continue;
                     case ')': row.Add(SymbolNode.Operator(SymbolKind.CloseParen)); _i++; continue;
@@ -101,6 +102,25 @@ public static class MathText
             {
                 case "Ans": row.Add(SymbolNode.Ans()); return;
                 case "X": row.Add(SymbolNode.Variable()); return;
+                case "sum": case "prod":
+                {
+                    var args = ParseArguments(3);
+                    var sum = new SumNode(isProduct: name == "prod");
+                    args[0].MoveInto(sum.Lower);
+                    args[1].MoveInto(sum.Upper);
+                    args[2].MoveInto(sum.Body);
+                    row.Add(sum);
+                    return;
+                }
+                case "deriv":
+                {
+                    var args = ParseArguments(2);
+                    var d = new DerivativeNode();
+                    args[0].MoveInto(d.Point);
+                    args[1].MoveInto(d.Body);
+                    row.Add(d);
+                    return;
+                }
                 case "integral":
                 {
                     var args = ParseArguments(3);
@@ -316,6 +336,12 @@ public static class MathText
                     break;
                 case AbsNode a:
                     sb.Append("abs("); Write(a.Content, sb); sb.Append(')');
+                    break;
+                case SumNode sum:
+                    sb.Append(sum.IsProduct ? "prod(" : "sum("); Write(sum.Lower, sb); sb.Append(','); Write(sum.Upper, sb); sb.Append(','); Write(sum.Body, sb); sb.Append(')');
+                    break;
+                case DerivativeNode d:
+                    sb.Append("deriv("); Write(d.Point, sb); sb.Append(','); Write(d.Body, sb); sb.Append(')');
                     break;
                 case IntegralNode i:
                     sb.Append("integral("); Write(i.Lower, sb); sb.Append(','); Write(i.Upper, sb); sb.Append(','); Write(i.Integrand, sb); sb.Append(')');

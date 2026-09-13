@@ -14,10 +14,21 @@ public sealed class CalculatorSession
 {
     private bool _fresh; // a result was just shown; the next key starts a new expression
 
+    // Replay history: every evaluated expression, oldest first. _historyCursor == _history.Count
+    // is the live position; _draft holds what was being typed when the user stepped back.
+    private const int MaxHistory = 50;
+    private readonly List<MathRow> _history = new();
+    private int _historyCursor;
+    private MathRow? _draft;
+
     public MathEditor Editor { get; } = new();
     public bool UseRadians { get; set; } = true;
 
-    /// <summary>D mode (decimal) when true, S mode (symbolic) when false. Toggled by S⇔D.</summary>
+    /// <summary>
+    /// The display mode, D (decimal) when true and S (symbolic) when false. Like the angle unit
+    /// it is a sticky setting: S⇔D flips it for the result on screen, the live preview and every
+    /// following result, until it is toggled again.
+    /// </summary>
     public bool ShowDecimal { get; private set; }
 
     /// <summary>The last committed answer (Ans). Zero before the first "=".</summary>
@@ -64,11 +75,46 @@ public sealed class CalculatorSession
         Editor.Insert(SymbolNode.Operator(kind));
     }
 
-    /// <summary>÷ builds a stacked fraction from the operand on the left (see <see cref="MathEditor.InsertFraction"/>).</summary>
-    public void Divide()
+    /// <summary>÷: the inline division operator.</summary>
+    public void Divide() => BinaryOperator(SymbolKind.Divide);
+
+    /// <summary>
+    /// The fraction key: builds a stacked fraction. The operand on the left becomes the numerator
+    /// and the cursor lands in the denominator; with nothing suitable on the left an empty ▢/▢
+    /// template is inserted with the cursor in the numerator (see <see cref="MathEditor.InsertFraction"/>).
+    /// </summary>
+    public void Fraction()
     {
         BeginInput(true);
         Editor.InsertFraction();
+    }
+
+    /// <summary>Postfix %: x% = x/100.</summary>
+    public void Percent()
+    {
+        BeginInput(true);
+        Editor.Insert(SymbolNode.Operator(SymbolKind.Percent));
+    }
+
+    /// <summary>Σ: cursor starts in the body; ▶ moves to the lower bound (X=…) and then the upper bound.</summary>
+    public void Sum() => InsertSum(isProduct: false);
+
+    /// <summary>Π, the SHIFT function of Σ.</summary>
+    public void Product() => InsertSum(isProduct: true);
+
+    private void InsertSum(bool isProduct)
+    {
+        BeginInput(false);
+        var sum = new SumNode(isProduct);
+        Editor.InsertTemplate(sum, sum.Body);
+    }
+
+    /// <summary>d/dx: cursor starts in the body; ▶ moves to the point X=….</summary>
+    public void Derivative()
+    {
+        BeginInput(false);
+        var d = new DerivativeNode();
+        Editor.InsertTemplate(d, d.Body);
     }
 
     public void Factorial()
@@ -189,7 +235,6 @@ public sealed class CalculatorSession
         Result = null;
         Error = null;
         _fresh = false;
-        ShowDecimal = false;
     }
 
     /// <summary>◀ — after a result this re-opens the expression with the cursor at its end.</summary>
@@ -219,9 +264,61 @@ public sealed class CalculatorSession
         Error = null;
     }
 
+    // ----- history replay -----
+
+    public bool CanHistoryBack => _historyCursor > 0;
+    public bool CanHistoryForward => _historyCursor < _history.Count;
+
+    /// <summary>
+    /// SHIFT+◀: recall the previous evaluated expression for editing (live preview shows its
+    /// value). Right after "=" the newest entry is still on screen, so the first step goes to the
+    /// calculation before it; ◀ alone re-opens the one on screen.
+    /// </summary>
+    public void HistoryBack()
+    {
+        int target = _historyCursor;
+        if (target == _history.Count)
+        {
+            _draft = _fresh ? new MathRow() : Editor.Root.Clone();
+            if (_fresh && target > 0 && SameText(_history[target - 1], Editor.Root)) target--;
+        }
+        if (target == 0) return;
+        _historyCursor = target - 1;
+        Recall(_history[_historyCursor].Clone());
+    }
+
+    /// <summary>SHIFT+▶: step forward again, ending at whatever was being typed before stepping back.</summary>
+    public void HistoryForward()
+    {
+        if (!CanHistoryForward) return;
+        _historyCursor++;
+        Recall(_historyCursor == _history.Count ? _draft ?? new MathRow() : _history[_historyCursor].Clone());
+    }
+
+    private void Recall(MathRow row)
+    {
+        Editor.Load(row);
+        Result = null;
+        Error = null;
+        _fresh = false;
+    }
+
+    private static bool SameText(MathRow a, MathRow b) => Evaluation.MathText.ToText(a) == Evaluation.MathText.ToText(b);
+
+    private void Remember(MathRow root)
+    {
+        if (_history.Count == 0 || !SameText(_history[^1], root))
+        {
+            _history.Add(root.Clone());
+            if (_history.Count > MaxHistory) _history.RemoveAt(0);
+        }
+        _historyCursor = _history.Count;
+        _draft = null;
+    }
+
     // ----- evaluation -----
 
-    /// <summary>"=": evaluate, store Ans, and show the result — symbolic unless the input used a decimal point.</summary>
+    /// <summary>"=": evaluate, store Ans, and show the result in the current display mode.</summary>
     public void Evaluate()
     {
         Error = null;
@@ -231,9 +328,9 @@ public sealed class CalculatorSession
             var value = new Evaluator(UseRadians, Answer).Evaluate(Editor.Root);
             Result = value;
             Answer = value;
-            ShowDecimal = ContainsDecimalPoint(Editor.Root);
             _fresh = true;
             Editor.MoveToEnd();
+            Remember(Editor.Root);
         }
         catch (CalculatorException ex)
         {
@@ -243,16 +340,8 @@ public sealed class CalculatorSession
         }
     }
 
-    /// <summary>S⇔D: flip between the symbolic and decimal form of the result (evaluating first if needed).</summary>
-    public void ToggleDisplayMode()
-    {
-        if (Result is null)
-        {
-            Evaluate();
-            if (Result is null) return;
-        }
-        ShowDecimal = !ShowDecimal;
-    }
+    /// <summary>S⇔D: switch the display mode between symbolic and decimal (see <see cref="ShowDecimal"/>).</summary>
+    public void ToggleDisplayMode() => ShowDecimal = !ShowDecimal;
 
     /// <summary>Live value of the expression being typed, or null while it is incomplete/invalid.</summary>
     public Value? Preview()
@@ -275,9 +364,6 @@ public sealed class CalculatorSession
         if (Result is { } result) return ValueFormatter.ToRow(result, ShowDecimal);
         if (Editor.IsEmpty) return ValueFormatter.DecimalRow(0);
         var preview = Preview();
-        return preview is { } p ? ValueFormatter.ToRow(p, ContainsDecimalPoint(Editor.Root)) : null;
+        return preview is { } p ? ValueFormatter.ToRow(p, ShowDecimal) : null;
     }
-
-    private static bool ContainsDecimalPoint(MathRow root)
-        => root.DescendantRows().Any(r => r.Items.Any(n => n is SymbolNode { Kind: SymbolKind.DecimalPoint }));
 }

@@ -71,6 +71,14 @@ public sealed class MathRow
         return false;
     }
 
+    /// <summary>A detached deep copy of this row.</summary>
+    public MathRow Clone()
+    {
+        var copy = new MathRow();
+        CloneInto(copy);
+        return copy;
+    }
+
     /// <summary>Copy this row's items (cloned) into <paramref name="target"/>.</summary>
     public void CloneInto(MathRow target)
     {
@@ -96,7 +104,7 @@ public enum SymbolKind
     Minus,
     Times,
     Divide,      // inline ÷ (the ÷ key builds a fraction, but the parser and tests support this too)
-    Modulo,
+    Percent,     // postfix: x% = x/100
     Permutation, // nPr, shown as "P"
     Combination, // nCr, shown as "C"
     Factorial,
@@ -151,7 +159,7 @@ public sealed class SymbolNode : MathNode
         SymbolKind.Minus => new(kind, "−"),
         SymbolKind.Times => new(kind, "×"),
         SymbolKind.Divide => new(kind, "÷"),
-        SymbolKind.Modulo => new(kind, "%"),
+        SymbolKind.Percent => new(kind, "%"),
         SymbolKind.Permutation => new(kind, "P"),
         SymbolKind.Combination => new(kind, "C"),
         SymbolKind.Factorial => new(kind, "!"),
@@ -185,7 +193,7 @@ public sealed class SymbolNode : MathNode
     };
 
     public bool IsBinaryOperator => Kind is SymbolKind.Plus or SymbolKind.Minus or SymbolKind.Times
-        or SymbolKind.Divide or SymbolKind.Modulo or SymbolKind.Permutation or SymbolKind.Combination;
+        or SymbolKind.Divide or SymbolKind.Permutation or SymbolKind.Combination;
 
     /// <summary>Opens a parenthesised group that a later ")" closes.</summary>
     public bool IsOpener => Kind is SymbolKind.OpenParen or SymbolKind.Function;
@@ -333,6 +341,57 @@ public sealed class IntegralNode : MathNode
         Integrand.CloneInto(copy.Integrand);
         Lower.CloneInto(copy.Lower);
         Upper.CloneInto(copy.Upper);
+        return copy;
+    }
+}
+
+/// <summary>
+/// Σ (or Π) over the integer variable X from Lower to Upper of Body. Cursor order: body, lower, upper.
+/// </summary>
+public sealed class SumNode : MathNode
+{
+    public SumNode(bool isProduct)
+    {
+        IsProduct = isProduct;
+        Body = new MathRow(this);
+        Lower = new MathRow(this);
+        Upper = new MathRow(this);
+    }
+
+    public bool IsProduct { get; }
+    public MathRow Body { get; }
+    public MathRow Lower { get; }
+    public MathRow Upper { get; }
+    public override IReadOnlyList<MathRow> ChildRows => new[] { Body, Lower, Upper };
+
+    public override MathNode Clone()
+    {
+        var copy = new SumNode(IsProduct);
+        Body.CloneInto(copy.Body);
+        Lower.CloneInto(copy.Lower);
+        Upper.CloneInto(copy.Upper);
+        return copy;
+    }
+}
+
+/// <summary>d/dx of Body evaluated at X = Point. Cursor order: body, point.</summary>
+public sealed class DerivativeNode : MathNode
+{
+    public DerivativeNode()
+    {
+        Body = new MathRow(this);
+        Point = new MathRow(this);
+    }
+
+    public MathRow Body { get; }
+    public MathRow Point { get; }
+    public override IReadOnlyList<MathRow> ChildRows => new[] { Body, Point };
+
+    public override MathNode Clone()
+    {
+        var copy = new DerivativeNode();
+        Body.CloneInto(copy.Body);
+        Point.CloneInto(copy.Point);
         return copy;
     }
 }

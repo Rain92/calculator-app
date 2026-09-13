@@ -45,8 +45,59 @@ public sealed class Evaluator
         LogBaseExpr l => Value.LogBase(Evaluate(l.Base), Evaluate(l.Argument)),
         VariableExpr => _variable ?? throw new MathErrorException("X is only defined inside an integral"),
         IntegralExpr i => Integrate(i),
+        SumExpr s => Sum(s),
+        DerivativeExpr d => Differentiate(d),
         _ => throw new ArgumentOutOfRangeException(nameof(expr)),
     };
+
+    // Beyond this many terms the sum switches to double arithmetic (exact rationals would grow
+    // huge denominators); beyond MaxSumTerms it is refused to keep live preview responsive.
+    private const int ExactSumTerms = 2000;
+    private const int MaxSumTerms = 200_000;
+
+    private Value Sum(SumExpr sum)
+    {
+        if (!Evaluate(sum.Lower).TryGetInteger(out var from) || !Evaluate(sum.Upper).TryGetInteger(out var to))
+            throw new MathErrorException("Σ bounds must be integers");
+        if (to - from >= MaxSumTerms) throw new MathErrorException("Too many terms");
+
+        bool exact = to - from < ExactSumTerms;
+        var saved = _variable;
+        try
+        {
+            var acc = sum.IsProduct ? Value.One : Value.Zero;
+            for (var k = from; k <= to; k++)
+            {
+                _variable = exact ? Value.FromRational(new BigRational(k)) : Value.FromDouble((double)k);
+                var term = Evaluate(sum.Body);
+                acc = sum.IsProduct ? acc * term : acc + term;
+            }
+            return acc;
+        }
+        finally
+        {
+            _variable = saved;
+        }
+    }
+
+    private Value Differentiate(DerivativeExpr derivative)
+    {
+        double point = Evaluate(derivative.Point).ToDouble();
+        var saved = _variable;
+        try
+        {
+            double result = NumericDifferentiation.Derivative(x =>
+            {
+                _variable = Value.FromDouble(x);
+                return Evaluate(derivative.Body).ToDouble();
+            }, point);
+            return Value.FromDouble(result);
+        }
+        finally
+        {
+            _variable = saved;
+        }
+    }
 
     private Value Integrate(IntegralExpr integral)
     {
@@ -78,7 +129,6 @@ public sealed class Evaluator
             BinaryOp.Subtract => left - right,
             BinaryOp.Multiply => left * right,
             BinaryOp.Divide => left / right,
-            BinaryOp.Modulo => Value.Modulo(left, right),
             BinaryOp.Power => Value.Power(left, right),
             BinaryOp.Permutation => Value.Permutation(left, right),
             BinaryOp.Combination => Value.Combination(left, right),

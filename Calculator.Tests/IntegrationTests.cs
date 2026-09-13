@@ -55,7 +55,7 @@ public class IntegrationTests
         s.Right();                       // integrand → lower bound
         s.Digit('0');
         s.Right();                       // lower → upper bound
-        s.Pi(); s.Divide(); s.Digit('2');
+        s.Pi(); s.Fraction(); s.Digit('2');
         Assert.Equal("integral(0,frac(π,2),cos(X))", Text(s.Editor));
         s.Evaluate();
         Assert.Null(s.Error);

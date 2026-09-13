@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- App icon background layer: the calculator body. Kept as a plain gradient because
+     Android launchers may parallax-shift this layer independently of the foreground. -->
 <svg width="456" height="456" viewBox="0 0 456 456" version="1.1" xmlns="http://www.w3.org/2000/svg">
-    <rect x="0" y="0" width="456" height="456" fill="#512BD4" />
+    <defs>
+        <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#2E3036"/>
+            <stop offset="1" stop-color="#15161A"/>
+        </linearGradient>
+        <radialGradient id="sheen" cx="0.5" cy="0.18" r="0.75">
+            <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.09"/>
+            <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+        </radialGradient>
+    </defs>
+    <rect x="0" y="0" width="456" height="456" fill="url(#body)"/>
+    <rect x="0" y="0" width="456" height="456" fill="url(#sheen)"/>
 </svg>

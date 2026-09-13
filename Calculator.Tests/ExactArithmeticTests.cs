@@ -17,8 +17,8 @@ public class ExactArithmeticTests
     [InlineData("10^-2", "1/100")]
     [InlineData("3!", "6")]
     [InlineData("20!", "2432902008176640000")]
-    [InlineData("7%3", "1")]
-    [InlineData("frac(7,2)%2", "3/2")]
+    [InlineData("50%", "1/2")]
+    [InlineData("12.5%", "1/8")]
     public void RationalsStayExact(string expr, string expected) => Assert.Equal(expected, Exact(expr));
 
     [Theory]

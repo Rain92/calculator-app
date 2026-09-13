@@ -5,7 +5,7 @@ namespace Calculator.Core.Evaluation;
 
 /// <summary>
 /// Recursive-descent parser from the editor tree to an <see cref="Expr"/>. Precedence, lowest first:
-/// + − · explicit × ÷ % · juxtaposition (implicit ×, binds tighter: 1÷2π = 1/(2π)) · unary ± ·
+/// + − · explicit × ÷ · juxtaposition (implicit ×, binds tighter: 1÷2π = 1/(2π)) · unary ± ·
 /// nPr nCr · postfix (!, superscripts, ×10ⁿ) · primaries. Missing closing brackets at the end
 /// are tolerated, as on a physical calculator.
 /// </summary>
@@ -57,14 +57,9 @@ public static class RowParser
         private Expr ParseMultiplicative()
         {
             var left = ParseJuxtaposition();
-            while (PeekIs(SymbolKind.Times) || PeekIs(SymbolKind.Divide) || PeekIs(SymbolKind.Modulo))
+            while (PeekIs(SymbolKind.Times) || PeekIs(SymbolKind.Divide))
             {
-                var op = PeekSymbol!.Kind switch
-                {
-                    SymbolKind.Times => BinaryOp.Multiply,
-                    SymbolKind.Divide => BinaryOp.Divide,
-                    _ => BinaryOp.Modulo,
-                };
+                var op = PeekSymbol!.Kind == SymbolKind.Times ? BinaryOp.Multiply : BinaryOp.Divide;
                 _pos++;
                 left = new BinaryExpr(op, left, ParseJuxtaposition());
             }
@@ -83,7 +78,7 @@ public static class RowParser
         {
             SymbolNode s => s.Kind is SymbolKind.Digit or SymbolKind.DecimalPoint or SymbolKind.Pi
                 or SymbolKind.Euler or SymbolKind.Ans or SymbolKind.Variable or SymbolKind.OpenParen or SymbolKind.Function,
-            FractionNode or RootNode or LogBaseNode or IntegralNode or AbsNode => true,
+            FractionNode or RootNode or LogBaseNode or IntegralNode or AbsNode or SumNode or DerivativeNode => true,
             _ => false,
         };
 
@@ -124,6 +119,10 @@ public static class RowParser
                     case SymbolNode { Kind: SymbolKind.Factorial }:
                         _pos++;
                         expr = new UnaryExpr(UnaryOp.Factorial, expr);
+                        break;
+                    case SymbolNode { Kind: SymbolKind.Percent }:
+                        _pos++;
+                        expr = new BinaryExpr(BinaryOp.Divide, expr, new NumberExpr(new BigRational(100)));
                         break;
                     case PowerNode power:
                         _pos++;
@@ -198,6 +197,14 @@ public static class RowParser
                 case AbsNode abs:
                     _pos++;
                     return new FunctionExpr(FunctionKind.Abs, Parse(abs.Content));
+
+                case SumNode sum:
+                    _pos++;
+                    return new SumExpr(sum.IsProduct, Parse(sum.Lower), Parse(sum.Upper), Parse(sum.Body));
+
+                case DerivativeNode d:
+                    _pos++;
+                    return new DerivativeExpr(Parse(d.Point), Parse(d.Body));
 
                 case SymbolNode { Kind: SymbolKind.CloseParen }:
                     // "()" or "(+)" style holes are still being typed; anything else is a real error.

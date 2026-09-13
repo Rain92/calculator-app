@@ -23,6 +23,14 @@ public sealed class MathEditor
         Cursor = new Cursor(Root, 0);
     }
 
+    /// <summary>Replace the document with <paramref name="root"/> (a detached row) and put the cursor at its end.</summary>
+    public void Load(MathRow root)
+    {
+        if (root.Owner is not null) throw new ArgumentException("Row must be a document root", nameof(root));
+        Root = root;
+        Cursor = new Cursor(Root, Root.Count);
+    }
+
     /// <summary>Insert a node at the cursor and step past it.</summary>
     public void Insert(MathNode node)
     {
@@ -167,27 +175,17 @@ public sealed class MathEditor
     // ----- deletion -----
 
     /// <summary>
-    /// DEL: remove the symbol before the cursor. A template before the cursor is removed only
-    /// when all its boxes are empty; otherwise the cursor moves into its last box so the next DEL
-    /// eats content instead of silently destroying a whole sub-expression. At the start of a box
-    /// the cursor steps out in front of the template (removing it if it is entirely empty).
+    /// DEL: remove whatever is directly before the cursor — a symbol, or a whole template
+    /// (fraction, root, integral, …) including its contents. At the start of a box the cursor
+    /// steps out in front of the template instead, removing it only if it is entirely empty.
     /// </summary>
     public void Backspace()
     {
         var (row, i) = Cursor;
         if (i > 0)
         {
-            var node = row[i - 1];
-            if (!node.HasChildRows || node.AllRowsEmpty)
-            {
-                row.Detach(i - 1);
-                Cursor = new Cursor(row, i - 1);
-            }
-            else
-            {
-                var last = node.ChildRows[^1];
-                Cursor = new Cursor(last, last.Count);
-            }
+            row.Detach(i - 1);
+            Cursor = new Cursor(row, i - 1);
             return;
         }
 

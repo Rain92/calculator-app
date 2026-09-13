@@ -15,11 +15,16 @@ public class EvaluatorTests
     [InlineData("10-2-3", 5)]
     [InlineData("10-2*3", 4)]
     [InlineData("8/2/2", 2)]
-    [InlineData("7%3", 1)]
-    [InlineData("2*3%4", 2)]
     [InlineData("frac(1,2)+frac(1,3)", 5.0 / 6)]
     [InlineData("frac(frac(2,3),4)", 1.0 / 6)]
     public void Arithmetic(string expr, double expected) => Assert.Equal(expected, Eval(expr), 10);
+
+    [Theory]
+    [InlineData("50%", 0.5)]
+    [InlineData("200*10%", 20)]
+    [InlineData("50%+1", 1.5)]
+    [InlineData("(20+30)%", 0.5)]
+    public void PercentIsPostfixDivisionByHundred(string expr, double expected) => Assert.Equal(expected, Eval(expr), 10);
 
     // Unary minus binds looser than a power: −2² = −4 (conventional; the old engine gave 4).
     [Theory]

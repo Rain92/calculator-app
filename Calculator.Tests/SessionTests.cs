@@ -32,13 +32,24 @@ public class SessionTests
     }
 
     [Fact]
-    public void DivideAfterResultWrapsAnsInFraction()
+    public void FractionKeyAfterResultWrapsAnsInFraction()
     {
         var s = new CalculatorSession();
         s.Digit('6'); s.Evaluate();
-        s.Divide(); s.Digit('4'); s.Evaluate();
+        s.Fraction(); s.Digit('4'); s.Evaluate();
         Assert.Equal("frac(Ans,4)", Text(s.Editor));
         Assert.Equal("frac(3,2)", ResultText(s));
+    }
+
+    [Fact]
+    public void DivideKeyIsInlineAndContinuesFromAns()
+    {
+        var s = new CalculatorSession();
+        s.Digit('6'); s.Evaluate();
+        s.Divide(); s.Digit('4');
+        Assert.Equal("Ans/4", Text(s.Editor));
+        s.Evaluate();
+        Assert.Equal("frac(3,2)", ResultText(s));           // same value, symbolic result
     }
 
     [Fact]
@@ -73,33 +84,57 @@ public class SessionTests
         Assert.Equal("frac(1,3)", ResultText(s));
     }
 
+    // The display mode is a setting, not a per-result guess: decimal input still gives a symbolic
+    // result in S mode.
     [Fact]
-    public void DecimalInputDefaultsToDecimalResult()
+    public void DecimalInputStillSymbolicInSMode()
     {
         var s = new CalculatorSession();
         s.Digit('0'); s.DecimalPoint(); s.Digit('5'); s.Evaluate();
-        Assert.True(s.ShowDecimal);
-        Assert.Equal("0.5", ResultText(s));
-        s.ToggleDisplayMode();
+        Assert.False(s.ShowDecimal);
         Assert.Equal("frac(1,2)", ResultText(s));
+        s.ToggleDisplayMode();
+        Assert.Equal("0.5", ResultText(s));
     }
 
     [Fact]
-    public void ToggleWithoutResultEvaluatesFirst()
+    public void ToggleWhileTypingChangesThePreviewWithoutEvaluating()
     {
         var s = new CalculatorSession();
         s.Digit('1'); s.Divide(); s.Digit('2');
+        Assert.Equal("frac(1,2)", ResultText(s));
         s.ToggleDisplayMode();
-        Assert.True(s.HasCommittedResult);
+        Assert.False(s.HasCommittedResult);
+        Assert.True(s.ShowDecimal);
         Assert.Equal("0.5", ResultText(s));
+    }
+
+    [Fact]
+    public void DisplayModeIsRememberedLikeTheAngleUnit()
+    {
+        var s = new CalculatorSession();
+        s.ToggleDisplayMode();                              // nothing typed: just switch to D
+        Assert.True(s.ShowDecimal);
+        Assert.False(s.HasCommittedResult);
+        Assert.Equal("0", ResultText(s));
+        s.Digit('1'); s.Divide(); s.Digit('3'); s.Evaluate();
+        Assert.Equal("0.3333333333", ResultText(s));
+        s.Clear();                                          // AC keeps the mode
+        Assert.True(s.ShowDecimal);
+        s.Digit('2'); s.Divide(); s.Digit('3'); s.Evaluate();
+        Assert.Equal("0.6666666667", ResultText(s));
+        s.ToggleDisplayMode();                              // back to S, also for what follows
+        Assert.Equal("frac(2,3)", ResultText(s));
+        s.Digit('1'); s.Divide(); s.Digit('4'); s.Evaluate();
+        Assert.Equal("frac(1,4)", ResultText(s));
     }
 
     [Fact]
     public void TheDisplayExampleEvaluatesSymbolically()
     {
         var s = new CalculatorSession();
-        s.Digit('2'); s.Sqrt(); s.Digit('3'); s.Right(); s.Divide(); s.Digit('3'); s.Right();
-        s.Add(); s.Digit('6'); s.Divide(); s.Digit('3'); s.Sqrt(); s.Digit('3');
+        s.Digit('2'); s.Sqrt(); s.Digit('3'); s.Right(); s.Fraction(); s.Digit('3'); s.Right();
+        s.Add(); s.Digit('6'); s.Fraction(); s.Digit('3'); s.Sqrt(); s.Digit('3');
         Assert.Equal("frac(2sqrt(3),3)+frac(6,3sqrt(3))", Text(s.Editor));
         s.Evaluate();
         Assert.Equal("frac(4sqrt(3),3)", ResultText(s));

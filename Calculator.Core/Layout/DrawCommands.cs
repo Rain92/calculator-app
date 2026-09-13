@@ -30,6 +30,9 @@ public sealed record ParenCommand(double X, double Top, double Width, double Hei
 /// <summary>An integral sign stretched to <see cref="Height"/>, its stem centred in the box.</summary>
 public sealed record IntegralSignCommand(double X, double Top, double Width, double Height, double Thickness) : DrawCommand;
 
+/// <summary>A Σ (or Π when IsProduct) sign filling the given box.</summary>
+public sealed record SumSignCommand(double X, double Top, double Width, double Height, double Thickness, bool IsProduct) : DrawCommand;
+
 /// <summary>Where the caret for one cursor position is drawn.</summary>
 public sealed record CaretSlot(Cursor Cursor, double X, double Top, double Bottom);
 

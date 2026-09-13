@@ -85,14 +85,6 @@ public readonly struct Value
         return FromDouble(a.ToDouble() / b.ToDouble());
     }
 
-    public static Value Modulo(Value a, Value b)
-    {
-        if (b.IsZero) throw new MathErrorException("Division by zero");
-        if (a._exact?.AsRational is { } x && b._exact?.AsRational is { } y)
-            return FromRational(BigRational.Remainder(x, y));
-        return FromDouble(a.ToDouble() % b.ToDouble());
-    }
-
     public static Value Power(Value @base, Value exponent)
     {
         if (@base.IsExact && exponent._exact?.AsRational is { } e)

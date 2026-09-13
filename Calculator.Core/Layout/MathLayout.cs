@@ -70,6 +70,7 @@ public static class MathLayout
             RectCommand r => r with { X = r.X + x, Y = r.Y + y },
             ParenCommand p => p with { X = p.X + x, Top = p.Top + y },
             IntegralSignCommand s => s with { X = s.X + x, Top = s.Top + y },
+            SumSignCommand s => s with { X = s.X + x, Top = s.Top + y },
             _ => throw new ArgumentOutOfRangeException(nameof(c)),
         };
     }
@@ -107,6 +108,8 @@ public static class MathLayout
                     LogBaseNode l => LayoutLogBase(l, s),
                     IntegralNode integral => LayoutIntegral(integral, s),
                     AbsNode abs => LayoutAbs(abs, s),
+                    SumNode sum => LayoutSum(sum, s),
+                    DerivativeNode d => LayoutDerivative(d, s),
                     PowerNode or Exp10Node => null!,
                     var other => throw new ArgumentOutOfRangeException(nameof(row), other.GetType().Name),
                 };
@@ -179,7 +182,6 @@ public static class MathLayout
                 }
                 case SymbolKind.Times:
                 case SymbolKind.Divide:
-                case SymbolKind.Modulo:
                     return (0.14 * s, 0.14 * s);
                 case SymbolKind.Permutation:
                 case SymbolKind.Combination:
@@ -364,6 +366,118 @@ public static class MathLayout
             };
             box.Children.Add((label, gap, 0));
             box.Children.Add((sup, gap + label.Width, 0));
+            return box;
+        }
+
+        /// <summary>Row laid out at script size, prefixed with "X=" (the bound of a Σ or the point of a derivative).</summary>
+        private Box LayoutVariableAssignment(MathRow row, double scriptSize)
+        {
+            var label = TextBox("X=", scriptSize);
+            var value = LayoutRow(row, scriptSize);
+            var box = new Box
+            {
+                Width = label.Width + 0.04 * scriptSize + value.Width,
+                Ascent = Math.Max(label.Ascent, value.Ascent),
+                Descent = Math.Max(label.Descent, value.Descent),
+            };
+            box.Children.Add((label, 0, 0));
+            box.Children.Add((value, label.Width + 0.04 * scriptSize, 0));
+            return box;
+        }
+
+        /// <summary>The body of an operator wrapped in brackets stretched to its height.</summary>
+        private Box Bracketed(Box body, double s)
+        {
+            var open = MakeParen(true, s, body.Ascent, body.Descent);
+            var close = MakeParen(false, s, body.Ascent, body.Descent);
+            var box = new Box
+            {
+                Width = open.Width + body.Width + close.Width,
+                Ascent = open.Ascent,
+                Descent = open.Descent,
+            };
+            box.Children.Add((open, 0, 0));
+            box.Children.Add((body, open.Width, 0));
+            box.Children.Add((close, open.Width + body.Width, 0));
+            return box;
+        }
+
+        /// <summary>
+        /// Σ/Π with the upper bound centred above the sign and "X=lower" centred below it, then
+        /// the body in stretched brackets.
+        /// </summary>
+        private Box LayoutSum(SumNode node, double s)
+        {
+            double scriptSize = Scaled(s, _options.ScriptScale);
+            var body = Bracketed(LayoutRow(node.Body, s), s);
+            var upper = LayoutRow(node.Upper, scriptSize);
+            var lower = LayoutVariableAssignment(node.Lower, scriptSize);
+
+            double axis = 0.36 * s;
+            double height = Math.Max(1.25 * s, body.Height - 0.3 * s);
+            double top = -(axis + height / 2);
+            double bottom = top + height;
+            double signWidth = 0.75 * s;
+            double thickness = Math.Max(1.3, 0.07 * s);
+            double gap = 0.1 * s;
+
+            double column = Math.Max(signWidth, Math.Max(upper.Width, lower.Width));
+            double upperDy = top - gap - upper.Descent;
+            double lowerDy = bottom + gap + lower.Ascent;
+            double bodyX = column + 0.12 * s;
+
+            var box = new Box
+            {
+                Width = bodyX + body.Width,
+                Ascent = Math.Max(-upperDy + upper.Ascent, body.Ascent),
+                Descent = Math.Max(lowerDy + lower.Descent, body.Descent),
+            };
+            box.Commands.Add(new SumSignCommand((column - signWidth) / 2, top, signWidth, height, thickness, node.IsProduct));
+            box.Children.Add((upper, (column - upper.Width) / 2, upperDy));
+            box.Children.Add((lower, (column - lower.Width) / 2, lowerDy));
+            box.Children.Add((body, bodyX, 0));
+            return box;
+        }
+
+        /// <summary>d/dx as a small fraction, the body in stretched brackets, then a bar with "X=point" as a subscript.</summary>
+        private Box LayoutDerivative(DerivativeNode node, double s)
+        {
+            double operatorSize = Scaled(s, 0.8);
+            double scriptSize = Scaled(s, _options.ScriptScale);
+            var num = TextBox("d", operatorSize);
+            var den = TextBox("dx", operatorSize);
+            double thickness = Math.Max(1.1, 0.06 * s);
+            double axis = 0.36 * s;
+            double fracGap = 0.08 * s;
+            double fracWidth = Math.Max(num.Width, den.Width) + 0.16 * s;
+            var operatorBox = new Box
+            {
+                Width = fracWidth,
+                Ascent = axis + thickness / 2 + fracGap + num.Descent + num.Ascent,
+                Descent = -axis + thickness / 2 + fracGap + den.Ascent + den.Descent,
+            };
+            operatorBox.Children.Add((num, (fracWidth - num.Width) / 2, -axis - thickness / 2 - fracGap - num.Descent));
+            operatorBox.Children.Add((den, (fracWidth - den.Width) / 2, -axis + thickness / 2 + fracGap + den.Ascent));
+            operatorBox.Commands.Add(new LineCommand(0.03 * s, -axis, fracWidth - 0.03 * s, -axis, thickness));
+
+            var body = Bracketed(LayoutRow(node.Body, s), s);
+            var point = LayoutVariableAssignment(node.Point, scriptSize);
+
+            double barX = operatorBox.Width + 0.06 * s + body.Width + 0.08 * s;
+            double barThickness = Math.Max(1.0, 0.05 * s);
+            double pointX = barX + barThickness + 0.06 * s;
+            double pointDy = body.Descent + 0.1 * s + point.Ascent - 0.2 * s;   // subscript hanging off the bar's foot
+
+            var box = new Box
+            {
+                Width = pointX + point.Width + 0.04 * s,
+                Ascent = Math.Max(operatorBox.Ascent, body.Ascent),
+                Descent = Math.Max(Math.Max(operatorBox.Descent, body.Descent), pointDy + point.Descent),
+            };
+            box.Children.Add((operatorBox, 0, 0));
+            box.Children.Add((body, operatorBox.Width + 0.06 * s, 0));
+            box.Commands.Add(new LineCommand(barX + barThickness / 2, -body.Ascent, barX + barThickness / 2, body.Descent, barThickness));
+            box.Children.Add((point, pointX, pointDy));
             return box;
         }
 

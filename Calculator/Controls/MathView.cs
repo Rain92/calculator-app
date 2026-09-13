@@ -5,6 +5,7 @@ using Font = Microsoft.Maui.Graphics.Font;
 namespace Calculator.Controls;
 
 public enum MathVerticalAlignment { Top, Center }
+public enum MathHorizontalAlignment { Left, Center, Right }
 
 /// <summary>
 /// Draws a <see cref="MathRow"/> as real two-dimensional mathematics (stacked fractions,
@@ -20,7 +21,7 @@ public class MathView : GraphicsView
     private double _fontSize = 26;
     private Cursor? _caret;
     private bool _caretVisible;
-    private bool _alignRight;
+    private MathHorizontalAlignment _horizontalContentAlignment = MathHorizontalAlignment.Left;
     private bool _shrinkToFit;
     private MathVerticalAlignment _verticalContentAlignment = MathVerticalAlignment.Top;
     private Color _inkColor = Color.FromArgb("#2A2A2A");
@@ -42,7 +43,7 @@ public class MathView : GraphicsView
     public double FontSize { get => _fontSize; set { _fontSize = value; Invalidate(); } }
     public Cursor? Caret { get => _caret; set { _caret = value; Invalidate(); } }
     public bool CaretVisible { get => _caretVisible; set { if (_caretVisible != value) { _caretVisible = value; Invalidate(); } } }
-    public bool AlignRight { get => _alignRight; set { _alignRight = value; Invalidate(); } }
+    public MathHorizontalAlignment HorizontalContentAlignment { get => _horizontalContentAlignment; set { _horizontalContentAlignment = value; Invalidate(); } }
     /// <summary>Scale the content down to fit the width as well as the height (result view) instead of scrolling (input view).</summary>
     public bool ShrinkToFit { get => _shrinkToFit; set { _shrinkToFit = value; Invalidate(); } }
     public MathVerticalAlignment VerticalContentAlignment { get => _verticalContentAlignment; set { _verticalContentAlignment = value; Invalidate(); } }
@@ -101,9 +102,12 @@ public class MathView : GraphicsView
                 layout = MathLayout.Layout(content, fontSize, this);
             }
 
-            double originX = _view.AlignRight && layout.Width <= availW
-                ? rect.Right - pad.Right - layout.Width
-                : rect.Left + pad.Left;
+            double originX = layout.Width > availW ? rect.Left + pad.Left : _view.HorizontalContentAlignment switch
+            {
+                MathHorizontalAlignment.Right => rect.Right - pad.Right - layout.Width,
+                MathHorizontalAlignment.Center => rect.Left + pad.Left + (availW - layout.Width) / 2,
+                _ => rect.Left + pad.Left,
+            };
             double originY = _view.VerticalContentAlignment == MathVerticalAlignment.Center
                 ? rect.Top + pad.Top + (availH - layout.Height) / 2
                 : rect.Top + pad.Top;
@@ -248,6 +252,37 @@ public class MathView : GraphicsView
                     canvas.StrokeSize = (float)s.Thickness;
                     canvas.StrokeLineCap = LineCap.Round;
                     canvas.StrokeLineJoin = LineJoin.Round;
+                    canvas.DrawPath(path);
+                    break;
+                }
+
+                case SumSignCommand s:
+                {
+                    // Σ as a Z-shaped stroke; Π as two legs under a bar.
+                    float x = (float)(s.X + ox), w = (float)s.Width;
+                    float top = (float)(s.Top + oy), bottom = (float)(s.Top + s.Height + oy);
+                    var path = new PathF();
+                    if (s.IsProduct)
+                    {
+                        float inset = 0.1f * w;
+                        path.MoveTo(x + inset, bottom);
+                        path.LineTo(x + inset, top);
+                        path.LineTo(x + w - inset, top);
+                        path.LineTo(x + w - inset, bottom);
+                    }
+                    else
+                    {
+                        float mid = (top + bottom) / 2;
+                        path.MoveTo(x + w, top);
+                        path.LineTo(x, top);
+                        path.LineTo(x + 0.55f * w, mid);
+                        path.LineTo(x, bottom);
+                        path.LineTo(x + w, bottom);
+                    }
+                    canvas.StrokeColor = _view.InkColor;
+                    canvas.StrokeSize = (float)s.Thickness;
+                    canvas.StrokeLineCap = LineCap.Butt;
+                    canvas.StrokeLineJoin = LineJoin.Miter;
                     canvas.DrawPath(path);
                     break;
                 }

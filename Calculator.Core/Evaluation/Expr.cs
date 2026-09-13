@@ -14,7 +14,7 @@ public sealed record ConstantExpr(ConstantKind Kind) : Expr;
 public enum UnaryOp { Negate, Factorial }
 public sealed record UnaryExpr(UnaryOp Op, Expr Operand) : Expr;
 
-public enum BinaryOp { Add, Subtract, Multiply, Divide, Modulo, Power, Permutation, Combination }
+public enum BinaryOp { Add, Subtract, Multiply, Divide, Power, Permutation, Combination }
 public sealed record BinaryExpr(BinaryOp Op, Expr Left, Expr Right) : Expr;
 
 public sealed record FunctionExpr(FunctionKind Function, Expr Argument) : Expr;
@@ -29,3 +29,9 @@ public sealed record VariableExpr : Expr;
 
 /// <summary>∫ from Lower to Upper of Integrand dX, evaluated numerically.</summary>
 public sealed record IntegralExpr(Expr Lower, Expr Upper, Expr Integrand) : Expr;
+
+/// <summary>Σ (or Π when IsProduct) of Body for integer X from Lower to Upper; exact when the terms are.</summary>
+public sealed record SumExpr(bool IsProduct, Expr Lower, Expr Upper, Expr Body) : Expr;
+
+/// <summary>Numeric derivative of Body with respect to X at Point.</summary>
+public sealed record DerivativeExpr(Expr Point, Expr Body) : Expr;

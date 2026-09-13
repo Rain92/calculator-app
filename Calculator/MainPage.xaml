@@ -47,7 +47,7 @@
                                    MinimumHeightRequest="76" BackgroundColor="Transparent"/>
                 <!-- Result: right aligned, scaled to fit its box. -->
                 <controls:MathView x:Name="ResultView" Grid.Row="1" FontSize="36" HeightRequest="88"
-                                   AlignRight="True" ShrinkToFit="True" VerticalContentAlignment="Center"
+                                   HorizontalContentAlignment="Right" ShrinkToFit="True" VerticalContentAlignment="Center"
                                    BackgroundColor="Transparent"/>
             </Grid>
         </Border>
@@ -57,9 +57,10 @@
         <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
               RowSpacing="7">
 
-            <!-- Caption A: the angle key's caption names its role; the key itself shows the current unit -->
+            <!-- Caption A: history replay lives on SHIFT + ◀ / ▶ -->
             <Grid Grid.Row="0" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
-                    <Label Grid.Column="5" Text="angle" TextColor="#9FD8C6" FontSize="10" HorizontalTextAlignment="Center"/>
+                    <Label Grid.Column="2" Text="prev" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+                    <Label Grid.Column="3" Text="next" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
             </Grid>
 
             <!-- Row 1: nav row. 5 columns with wider cursor keys — arrows are the most
@@ -85,22 +86,24 @@
                  labels; the standard gutter stays above it so it can't be misread as
                  belonging to the row above. Empty labels removed — empty cells are free. -->
             <Grid Grid.Row="2" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
+                <Label Grid.Column="0" Text="d/dx" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="1" Text="x³" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+                <Label Grid.Column="2" Text="ⁿ√" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="3" Text="10ˣ" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                 <Label Grid.Column="4" Text="eˣ"  TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
             </Grid>
 
-            <!-- Row 2: ∫dx, x² (SHIFT: x³), xⁿ, Log, ln, logₐx -->
+            <!-- Row 2: ∫dx (SHIFT: d/dx), x² (SHIFT: x³), xⁿ (SHIFT: ⁿ√), Log (10ˣ), ln (eˣ), logₐx -->
             <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="∫dx" ButtonFontSize="14"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnIntegralClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="x²" ShiftText="x³" ButtonFontSize="13"
+                <controls:CalcButton Grid.Column="1" ButtonText="x²" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSquareClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="2" ButtonText="xⁿ" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnPowerClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="Log" ShiftText="10ˣ" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="3" ButtonText="Log" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnLogClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="ln" ShiftText="eˣ" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="4" ButtonText="ln" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnLnClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="5" ButtonText="logₐx" ButtonFontSize="10"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnLogBaseClicked" ButtonHeight="46"/>
@@ -124,39 +127,42 @@
                 </HorizontalStackLayout>
             </Grid>
 
-            <!-- Row 3: √, ⁿ√, x⁻¹, sin, cos, tan -->
+            <!-- Row 3: √ (SHIFT: ³√), fraction key (its face is the ▢/▢ template it inserts), x⁻¹ (SHIFT: x!), sin, cos, tan -->
             <Grid Grid.Row="5" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
-                <controls:CalcButton Grid.Column="0" ButtonText="√" ShiftText="³√" ButtonFontSize="16"
+                <controls:CalcButton Grid.Column="0" ButtonText="√" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSqrtClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="ⁿ√" ButtonFontSize="13"
-                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnNthRootClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="2" ButtonText="x⁻¹" ShiftText="x!" ButtonFontSize="13"
+                <controls:CalcButton Grid.Column="1" ButtonText="a/b" GlyphText="frac(,)" ButtonFontSize="14"
+                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnFractionClicked" ButtonHeight="46"/>
+                <controls:CalcButton Grid.Column="2" ButtonText="x⁻¹" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnInverseClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="sin" ShiftText="sin⁻¹" HypText="sinh" ShiftHypText="sinh⁻¹" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="3" ButtonText="sin" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSinClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="cos" ShiftText="cos⁻¹" HypText="cosh" ShiftHypText="cosh⁻¹" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="4" ButtonText="cos" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnCosClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="5" ButtonText="tan" ShiftText="tan⁻¹" HypText="tanh" ShiftHypText="tanh⁻¹" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="5" ButtonText="tan" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnTanClicked" ButtonHeight="46"/>
             </Grid>
 
-            <!-- Caption D: nCr on SHIFT + nPr, X (the integration variable) on SHIFT + π -->
+            <!-- Caption D: SHIFT functions of row 4 -->
             <Grid Grid.Row="6" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
-                    <Label Grid.Column="0" Text="nCr" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+                    <Label Grid.Column="0" Text="Π" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+                    <Label Grid.Column="1" Text="nCr" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+                    <Label Grid.Column="2" Text="|x|" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
+                    <Label Grid.Column="3" Text="%" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                     <Label Grid.Column="4" Text="X" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
             </Grid>
 
-            <!-- Row 4: nPr (SHIFT: nCr), |x|, (, ), π (SHIFT: X), e -->
+            <!-- Row 4: Σ (SHIFT: Π), nPr (SHIFT: nCr), ( (SHIFT: |x|), ) (SHIFT: %), π (SHIFT: X), e -->
             <Grid Grid.Row="7" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
-                <controls:CalcButton Grid.Column="0" ButtonText="nPr" ShiftText="nCr" ButtonFontSize="11"
+                <controls:CalcButton Grid.Column="0" ButtonText="Σ" ButtonFontSize="15"
+                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSumClicked" ButtonHeight="46"/>
+                <controls:CalcButton Grid.Column="1" ButtonText="nPr" ButtonFontSize="11"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnNprClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="|x|" ButtonFontSize="13"
-                        ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnAbsClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="2" ButtonText="(" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnOpenParenClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="3" ButtonText=")" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnCloseParenClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="π" ShiftText="X" ButtonFontSize="15"
+                <controls:CalcButton Grid.Column="4" ButtonText="π" ButtonFontSize="15"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnPiClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="5" ButtonText="e" ButtonFontSize="15"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnEulerClicked" ButtonHeight="46"/>

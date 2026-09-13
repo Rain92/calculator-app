@@ -1,23 +1,18 @@
+using Calculator.Core.Evaluation;
 using Calculator.Services;
 using Microsoft.Maui.Controls.Shapes;
 
 namespace Calculator.Controls;
 
-/// <summary>Which modifier keys are currently latched on the keypad.</summary>
-public enum KeyModifier { None, Shift, Hyp, ShiftHyp }
-
 /// <summary>
 /// Custom calculator button with 3D shading, edge highlights, and asymmetric rounded corners
 /// (slightly larger radius on bottom corners) to match physical calculator aesthetics.
-/// While SHIFT and/or hyp are active the face shows the function that a press will perform
-/// (gold for SHIFT, red for hyp) so the modifier state is visible on the keys themselves;
-/// the modifier keys show as lit ("latched") while active.
+/// A modifier key (SHIFT, hyp) shows as lit ("latched") while it is active. A key can show a
+/// piece of real mathematics instead of text (<see cref="GlyphText"/>), drawn by the same layout
+/// engine as the display, so e.g. the fraction key looks exactly like the template it inserts.
 /// </summary>
 public class CalcButton : ContentView
 {
-    public static readonly Color ShiftColor = Color.FromArgb("#FFD700");
-    public static readonly Color HypColor = Color.FromArgb("#FF6666");
-
     public static readonly BindableProperty ButtonTextProperty =
         BindableProperty.Create(nameof(ButtonText), typeof(string), typeof(CalcButton), "", propertyChanged: OnVisualPropertyChanged);
 
@@ -36,20 +31,12 @@ public class CalcButton : ContentView
     public static readonly BindableProperty IsBoldProperty =
         BindableProperty.Create(nameof(IsBold), typeof(bool), typeof(CalcButton), false, propertyChanged: OnVisualPropertyChanged);
 
-    /// <summary>Label shown while SHIFT is active (empty: the key has no SHIFT function).</summary>
-    public static readonly BindableProperty ShiftTextProperty =
-        BindableProperty.Create(nameof(ShiftText), typeof(string), typeof(CalcButton), "", propertyChanged: OnVisualPropertyChanged);
-
-    /// <summary>Label shown while hyp is active.</summary>
-    public static readonly BindableProperty HypTextProperty =
-        BindableProperty.Create(nameof(HypText), typeof(string), typeof(CalcButton), "", propertyChanged: OnVisualPropertyChanged);
-
-    /// <summary>Label shown while both SHIFT and hyp are active.</summary>
-    public static readonly BindableProperty ShiftHypTextProperty =
-        BindableProperty.Create(nameof(ShiftHypText), typeof(string), typeof(CalcButton), "", propertyChanged: OnVisualPropertyChanged);
-
-    public static readonly BindableProperty ActiveModifierProperty =
-        BindableProperty.Create(nameof(ActiveModifier), typeof(KeyModifier), typeof(CalcButton), KeyModifier.None, propertyChanged: OnVisualPropertyChanged);
+    /// <summary>
+    /// Expression in <see cref="MathText"/> form to draw on the face instead of <see cref="ButtonText"/>,
+    /// e.g. "frac(,)" for an empty stacked fraction. Empty: show the text label.
+    /// </summary>
+    public static readonly BindableProperty GlyphTextProperty =
+        BindableProperty.Create(nameof(GlyphText), typeof(string), typeof(CalcButton), "", propertyChanged: OnGlyphTextChanged);
 
     /// <summary>Lit appearance for a modifier key that is currently active.</summary>
     public static readonly BindableProperty IsLatchedProperty =
@@ -61,17 +48,15 @@ public class CalcButton : ContentView
     public Color ButtonBackgroundColor { get => (Color)GetValue(ButtonBackgroundColorProperty); set => SetValue(ButtonBackgroundColorProperty, value); }
     public double ButtonHeight { get => (double)GetValue(ButtonHeightProperty); set => SetValue(ButtonHeightProperty, value); }
     public bool IsBold { get => (bool)GetValue(IsBoldProperty); set => SetValue(IsBoldProperty, value); }
-    public string ShiftText { get => (string)GetValue(ShiftTextProperty); set => SetValue(ShiftTextProperty, value); }
-    public string HypText { get => (string)GetValue(HypTextProperty); set => SetValue(HypTextProperty, value); }
-    public string ShiftHypText { get => (string)GetValue(ShiftHypTextProperty); set => SetValue(ShiftHypTextProperty, value); }
-    public KeyModifier ActiveModifier { get => (KeyModifier)GetValue(ActiveModifierProperty); set => SetValue(ActiveModifierProperty, value); }
     public bool IsLatched { get => (bool)GetValue(IsLatchedProperty); set => SetValue(IsLatchedProperty, value); }
+    public string GlyphText { get => (string)GetValue(GlyphTextProperty); set => SetValue(GlyphTextProperty, value); }
 
     public event EventHandler? Clicked;
 
     private Border _outerBorder = null!;
     private Border _innerBorder = null!;
     private Label _label = null!;
+    private MathView? _glyph;
 
     public CalcButton()
     {
@@ -124,34 +109,36 @@ public class CalcButton : ContentView
         Content = _outerBorder;
         GestureRecognizers.Add(tapGesture);
 
+        RebuildGlyph();
         ApplyVisualProperties();
     }
 
-    /// <summary>The label and accent colour the face should show for the active modifier.</summary>
-    private (string Text, Color? Accent) ResolveFace()
+    private void RebuildGlyph()
     {
-        bool has(string s) => !string.IsNullOrWhiteSpace(s);
-        switch (ActiveModifier)
+        if (string.IsNullOrWhiteSpace(GlyphText))
         {
-            case KeyModifier.Shift when has(ShiftText):
-                return (ShiftText, ShiftColor);
-            case KeyModifier.Hyp when has(HypText):
-                return (HypText, HypColor);
-            case KeyModifier.ShiftHyp when has(ShiftHypText):
-                return (ShiftHypText, ShiftColor);
-            case KeyModifier.ShiftHyp when has(ShiftText):
-                return (ShiftText, ShiftColor);
-            case KeyModifier.ShiftHyp when has(HypText):
-                return (HypText, HypColor);
-            default:
-                return (ButtonText, null);
+            _glyph = null;
+            _innerBorder.Content = _label;
+            return;
         }
+        _glyph ??= new MathView
+        {
+            InputTransparent = true,   // taps go to the button's gesture recogniser
+            ShrinkToFit = true,
+            HorizontalContentAlignment = MathHorizontalAlignment.Center,
+            VerticalContentAlignment = MathVerticalAlignment.Center,
+            ContentPadding = new Thickness(0),
+            BackgroundColor = Colors.Transparent,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        _glyph.Content = MathText.Parse(GlyphText);
+        _innerBorder.Content = _glyph;
     }
 
     private void ApplyVisualProperties()
     {
         var bg = ButtonBackgroundColor;
-        var (text, accent) = ResolveFace();
 
         // A latched modifier key lights up: a brighter face and a white rim.
         if (IsLatched) bg = ScaleColor(bg, 1.3f);
@@ -162,16 +149,34 @@ public class CalcButton : ContentView
         var edgeColor = ScaleColor(bg, 0.45f);
 
         _innerBorder.BackgroundColor = bg;
-        _innerBorder.Stroke = new SolidColorBrush(accent ?? (IsLatched ? Colors.White : highlightColor));
-        _innerBorder.StrokeThickness = accent is not null || IsLatched ? 2 : 1;
+        _innerBorder.Stroke = new SolidColorBrush(IsLatched ? Colors.White : highlightColor);
+        _innerBorder.StrokeThickness = IsLatched ? 2 : 1;
         _outerBorder.BackgroundColor = edgeColor;
 
-        _label.Text = text;
-        _label.FontSize = accent is null ? ButtonFontSize : Math.Min(ButtonFontSize, 12);
-        _label.TextColor = accent ?? ButtonTextColor;
-        _label.FontAttributes = IsBold || accent is not null ? FontAttributes.Bold : FontAttributes.None;
+        _label.Text = ButtonText;
+        _label.FontSize = ButtonFontSize;
+        _label.TextColor = ButtonTextColor;
+        _label.FontAttributes = IsBold ? FontAttributes.Bold : FontAttributes.None;
+
+        if (_glyph is not null)
+        {
+            _glyph.FontSize = ButtonFontSize;
+            _glyph.InkColor = ButtonTextColor;
+            _glyph.PlaceholderColor = ButtonTextColor.WithAlpha(0.55f);
+            _glyph.WidthRequest = ButtonFontSize * 2.2;
+            _glyph.HeightRequest = Math.Max(10, ButtonHeight - 14);
+        }
 
         HeightRequest = ButtonHeight;
+    }
+
+    private static void OnGlyphTextChanged(BindableObject bindable, object oldValue, object newValue)
+    {
+        if (bindable is CalcButton btn)
+        {
+            btn.RebuildGlyph();
+            btn.ApplyVisualProperties();
+        }
     }
 
     private static Color ScaleColor(Color c, float factor)
