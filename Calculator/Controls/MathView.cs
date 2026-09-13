@@ -25,6 +25,7 @@ public class MathView : GraphicsView
     private MathVerticalAlignment _verticalContentAlignment = MathVerticalAlignment.Top;
     private Color _inkColor = Color.FromArgb("#2A2A2A");
     private Color _placeholderColor = Color.FromArgb("#9AA8A0");
+    private Color _scrollHintBackground = Colors.Transparent;
     private Thickness _contentPadding = new(6, 4);
 
     public MathView()
@@ -47,6 +48,8 @@ public class MathView : GraphicsView
     public MathVerticalAlignment VerticalContentAlignment { get => _verticalContentAlignment; set { _verticalContentAlignment = value; Invalidate(); } }
     public Color InkColor { get => _inkColor; set { _inkColor = value; Invalidate(); } }
     public Color PlaceholderColor { get => _placeholderColor; set { _placeholderColor = value; Invalidate(); } }
+    /// <summary>Backing colour behind the ◀ ▶ scroll hints (normally the display panel colour).</summary>
+    public Color ScrollHintBackground { get => _scrollHintBackground; set { _scrollHintBackground = value; Invalidate(); } }
     public Thickness ContentPadding { get => _contentPadding; set { _contentPadding = value; Invalidate(); } }
 
     private void OnStartInteraction(object? sender, TouchEventArgs e)
@@ -152,7 +155,44 @@ public class MathView : GraphicsView
                 canvas.DrawLine(x, (float)(s.Top + _originY), x, (float)(s.Bottom + _originY));
             }
 
+            // Scroll hints: a small arrow at each edge that has content hidden behind it.
+            if (layout.Width > availW)
+            {
+                double hintY = originY + layout.Baseline - 0.36 * fontSize;
+                if (scrollX > 0.5)
+                    DrawScrollHint(canvas, rect.Left, originY, layout.Height, hintY, fontSize, pointsLeft: true);
+                if (layout.Width - scrollX > availW + 0.5)
+                    DrawScrollHint(canvas, rect.Right, originY, layout.Height, hintY, fontSize, pointsLeft: false);
+            }
+
             canvas.RestoreState();
+        }
+
+        private void DrawScrollHint(ICanvas canvas, double edgeX, double top, double height, double centreY, double fontSize, bool pointsLeft)
+        {
+            float w = (float)(fontSize * 0.55);
+            float dir = pointsLeft ? 1 : -1;               // +1: box extends right from the left edge
+            float x0 = (float)edgeX;                       // the view edge
+            float boxLeft = pointsLeft ? x0 : x0 - w;
+
+            // Backing patch so the arrow stays legible over scrolled-under glyphs.
+            var backing = _view.ScrollHintBackground;
+            if (backing.Alpha > 0)
+            {
+                canvas.FillColor = backing.WithAlpha(0.88f);
+                canvas.FillRectangle(boxLeft, (float)top, w, (float)height);
+            }
+
+            float a = (float)(fontSize * 0.22);            // half height of the arrow
+            float tipX = x0 + dir * w * 0.25f;
+            float baseX = x0 + dir * w * 0.75f;
+            var arrow = new PathF();
+            arrow.MoveTo(tipX, (float)centreY);
+            arrow.LineTo(baseX, (float)centreY - a);
+            arrow.LineTo(baseX, (float)centreY + a);
+            arrow.Close();
+            canvas.FillColor = _view.InkColor.WithAlpha(0.65f);
+            canvas.FillPath(arrow);
         }
 
         private void Execute(ICanvas canvas, DrawCommand command, double ox, double oy)

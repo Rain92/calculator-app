@@ -16,8 +16,6 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Debug|x64.ActiveCfg = Debug|Any CPU
 		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Debug|x64.Build.0 = Debug|Any CPU
 		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Debug|x86.ActiveCfg = Debug|Any CPU
@@ -28,6 +26,8 @@ Global
 		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Release|x64.Build.0 = Release|Any CPU
 		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Release|x86.ActiveCfg = Release|Any CPU
 		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Release|x86.Build.0 = Release|Any CPU
+		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Debug|Any CPU.ActiveCfg = Release|Any CPU
+		{493F724E-E4DD-48ED-9CD0-8845C9940DF1}.Debug|Any CPU.Build.0 = Release|Any CPU
 		{8ED7E3CF-8E47-45FD-AFC3-134721A8F011}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{8ED7E3CF-8E47-45FD-AFC3-134721A8F011}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8ED7E3CF-8E47-45FD-AFC3-134721A8F011}.Debug|x64.ActiveCfg = Debug|Any CPU

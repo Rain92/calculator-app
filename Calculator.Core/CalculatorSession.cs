@@ -144,6 +144,14 @@ public sealed class CalculatorSession
         Editor.InsertTemplate(integral, integral.Integrand);
     }
 
+    /// <summary>|x| template with the cursor between the bars.</summary>
+    public void Abs()
+    {
+        BeginInput(false);
+        var abs = new AbsNode();
+        Editor.InsertTemplate(abs, abs.Content);
+    }
+
     public void Log() => Function(FunctionKind.Log10);
     public void Ln() => Function(FunctionKind.Ln);
 

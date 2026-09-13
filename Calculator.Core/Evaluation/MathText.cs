@@ -113,6 +113,14 @@ public static class MathText
                 }
                 case "e": row.Add(SymbolNode.Euler()); return;
                 case "pi": row.Add(SymbolNode.Pi()); return;
+                case "abs":
+                {
+                    var args = ParseArguments(1);
+                    var abs = new AbsNode();
+                    args[0].MoveInto(abs.Content);
+                    row.Add(abs);
+                    return;
+                }
                 case "sqrt":
                 {
                     var args = ParseArguments(1);
@@ -305,6 +313,9 @@ public static class MathText
                     break;
                 case LogBaseNode l:
                     sb.Append("logbase("); Write(l.Base, sb); sb.Append(','); Write(l.Argument, sb); sb.Append(')');
+                    break;
+                case AbsNode a:
+                    sb.Append("abs("); Write(a.Content, sb); sb.Append(')');
                     break;
                 case IntegralNode i:
                     sb.Append("integral("); Write(i.Lower, sb); sb.Append(','); Write(i.Upper, sb); sb.Append(','); Write(i.Integrand, sb); sb.Append(')');

@@ -293,6 +293,22 @@ public sealed class LogBaseNode : MathNode
     }
 }
 
+/// <summary>Absolute value |x| drawn with bars stretched to the content.</summary>
+public sealed class AbsNode : MathNode
+{
+    public AbsNode() => Content = new MathRow(this);
+
+    public MathRow Content { get; }
+    public override IReadOnlyList<MathRow> ChildRows => new[] { Content };
+
+    public override MathNode Clone()
+    {
+        var copy = new AbsNode();
+        Content.CloneInto(copy.Content);
+        return copy;
+    }
+}
+
 /// <summary>
 /// Definite integral ∫ₐᵇ f(X) dX. Cursor order follows the calculator convention: the integrand
 /// is filled first, then the lower and upper bounds.

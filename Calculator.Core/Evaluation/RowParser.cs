@@ -83,7 +83,7 @@ public static class RowParser
         {
             SymbolNode s => s.Kind is SymbolKind.Digit or SymbolKind.DecimalPoint or SymbolKind.Pi
                 or SymbolKind.Euler or SymbolKind.Ans or SymbolKind.Variable or SymbolKind.OpenParen or SymbolKind.Function,
-            FractionNode or RootNode or LogBaseNode or IntegralNode => true,
+            FractionNode or RootNode or LogBaseNode or IntegralNode or AbsNode => true,
             _ => false,
         };
 
@@ -194,6 +194,10 @@ public static class RowParser
                 case IntegralNode integral:
                     _pos++;
                     return new IntegralExpr(Parse(integral.Lower), Parse(integral.Upper), Parse(integral.Integrand));
+
+                case AbsNode abs:
+                    _pos++;
+                    return new FunctionExpr(FunctionKind.Abs, Parse(abs.Content));
 
                 case SymbolNode { Kind: SymbolKind.CloseParen }:
                     // "()" or "(+)" style holes are still being typed; anything else is a real error.

@@ -1,3 +1,4 @@
+using Calculator.Controls;
 using Calculator.Core;
 using Calculator.Core.Editing;
 
@@ -21,16 +22,39 @@ public partial class MainPage : ContentPage
     private static readonly Color PreviewColor = Color.FromArgb("#5A5A5A");
     private static readonly Color ResultColor = Color.FromArgb("#111111");
     private static readonly Color ErrorColor = Color.FromArgb("#B00020");
+    private static readonly Color PanelColor = Color.FromArgb("#D4E8D4");
+
+    // Every key on the pad, so the SHIFT/hyp state can be pushed to all of them at once.
+    private readonly List<CalcButton> _keys = new();
 
     public MainPage()
     {
         InitializeComponent();
         ExpressionView.InkColor = InkColor;
         ExpressionView.PlaceholderColor = PlaceholderColor;
+        ExpressionView.ScrollHintBackground = PanelColor;
         ResultView.PlaceholderColor = PlaceholderColor;
+        ResultView.ScrollHintBackground = PanelColor;
         ExpressionView.CaretRequested += OnCaretRequested;
+        CollectKeys(Content, _keys);
         UpdateDisplay();
         StartBlinkTimer();
+    }
+
+    private static void CollectKeys(IView? view, List<CalcButton> keys)
+    {
+        switch (view)
+        {
+            case CalcButton key:
+                keys.Add(key);
+                break;
+            case Microsoft.Maui.ILayout layout:
+                foreach (var child in layout) CollectKeys(child, keys);
+                break;
+            case IContentView content:
+                CollectKeys(content.Content as IView, keys);
+                break;
+        }
     }
 
     // ===== Display =====
@@ -64,6 +88,20 @@ public partial class MainPage : ContentPage
         LblHypIndicator.Text = _hypActive ? "HYP" : "";
         LblAngleMode.Text = _session.UseRadians ? "RAD" : "DEG";
         LblDisplayMode.Text = _session.ShowDecimal ? "D" : "S";
+        BtnAngle.ButtonText = _session.UseRadians ? "RAD" : "DEG";
+
+        // Show the modifier state on the keys: affected keys display the function a press will
+        // perform, and the modifier keys themselves light up while latched.
+        var modifier = (_shiftActive, _hypActive) switch
+        {
+            (true, true) => KeyModifier.ShiftHyp,
+            (true, false) => KeyModifier.Shift,
+            (false, true) => KeyModifier.Hyp,
+            _ => KeyModifier.None,
+        };
+        foreach (var key in _keys) key.ActiveModifier = modifier;
+        BtnShift.IsLatched = _shiftActive;
+        BtnHyp.IsLatched = _hypActive;
     }
 
     private void ResetShift()
@@ -230,15 +268,16 @@ public partial class MainPage : ContentPage
         ResetShift();
     }
 
+    // nPr key; SHIFT gives nCr.
     private void OnNprClicked(object? sender, EventArgs e)
     {
-        _session.Permutation();
+        if (_shiftActive) _session.Combination(); else _session.Permutation();
         ResetShift();
     }
 
-    private void OnNcrClicked(object? sender, EventArgs e)
+    private void OnAbsClicked(object? sender, EventArgs e)
     {
-        _session.Combination();
+        _session.Abs();
         ResetShift();
     }
 
@@ -295,7 +334,8 @@ public partial class MainPage : ContentPage
         UpdateDisplay();
     }
 
-    private void OnModeClicked(object? sender, EventArgs e)
+    // RAD/DEG toggle; the key's own label shows the current unit.
+    private void OnAngleModeClicked(object? sender, EventArgs e)
     {
         _session.UseRadians = !_session.UseRadians;
         UpdateDisplay();

@@ -106,6 +106,7 @@ public static class MathLayout
                     RootNode r => LayoutRoot(r, s),
                     LogBaseNode l => LayoutLogBase(l, s),
                     IntegralNode integral => LayoutIntegral(integral, s),
+                    AbsNode abs => LayoutAbs(abs, s),
                     PowerNode or Exp10Node => null!,
                     var other => throw new ArgumentOutOfRangeException(nameof(row), other.GetType().Name),
                 };
@@ -363,6 +364,25 @@ public static class MathLayout
             };
             box.Children.Add((label, gap, 0));
             box.Children.Add((sup, gap + label.Width, 0));
+            return box;
+        }
+
+        /// <summary>|content| — two bars stretched to the content, like brackets.</summary>
+        private Box LayoutAbs(AbsNode node, double s)
+        {
+            var content = LayoutRow(node.Content, s);
+            double pad = 0.06 * s;
+            double ascent = Math.Max(content.Ascent, GlyphAscent * s) + pad;
+            double descent = Math.Max(content.Descent, GlyphDescent * s) + pad;
+            double thickness = Math.Max(1.0, 0.065 * s);
+            double barGap = 0.12 * s;
+            double barX1 = 0.08 * s;
+            double contentX = barX1 + thickness + barGap;
+            double barX2 = contentX + content.Width + barGap;
+            var box = new Box { Width = barX2 + thickness + 0.08 * s, Ascent = ascent, Descent = descent };
+            box.Commands.Add(new LineCommand(barX1 + thickness / 2, -ascent, barX1 + thickness / 2, descent, thickness));
+            box.Commands.Add(new LineCommand(barX2 + thickness / 2, -ascent, barX2 + thickness / 2, descent, thickness));
+            box.Children.Add((content, contentX, 0));
             return box;
         }
 

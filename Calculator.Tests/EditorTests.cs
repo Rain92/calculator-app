@@ -310,3 +310,49 @@ public class EditorTests
         Assert.Equal(text, Text(MathText.Parse(text)));
     }
 }
+
+public class AbsoluteValueTests
+{
+    [Theory]
+    [InlineData("abs(-5)", 5)]
+    [InlineData("abs(5)", 5)]
+    [InlineData("abs(2-7)", 5)]
+    [InlineData("2abs(-3)", 6)]
+    [InlineData("abs(frac(-1,2))", 0.5)]
+    public void AbsEvaluates(string expr, double expected) => Assert.Equal(expected, TestHelpers.Eval(expr), 10);
+
+    [Fact]
+    public void AbsStaysExact() => Assert.Equal("√2", TestHelpers.Exact("abs(-sqrt(2))"));
+
+    [Fact]
+    public void AbsTemplateRoundTripsAndEdits()
+    {
+        var s = new Calculator.Core.CalculatorSession();
+        s.Abs(); s.Subtract(); s.Digit('3'); s.Right(); s.Add(); s.Digit('1');
+        Assert.Equal("abs(-3)+1", TestHelpers.Text(s.Editor));
+        s.Evaluate();
+        Assert.Equal("4", TestHelpers.Text(s.ResultRow()!));
+        Assert.Equal("abs(-3)+1", TestHelpers.Text(Calculator.Core.Evaluation.MathText.Parse("abs(-3)+1")));
+    }
+
+    [Fact]
+    public void AbsBarsStretchToContent()
+    {
+        var measurer = new StubMeasurer();
+        double BarHeight(string text)
+        {
+            var r = Calculator.Core.Layout.MathLayout.Layout(Calculator.Core.Evaluation.MathText.Parse(text), 20, measurer);
+            var bars = r.Commands.OfType<Calculator.Core.Layout.LineCommand>().Where(l => l.X1 == l.X2).ToList();
+            Assert.Equal(2, bars.Count);
+            Assert.Equal(bars[0].Y2 - bars[0].Y1, bars[1].Y2 - bars[1].Y1, 6);
+            Assert.True(bars[0].X1 < bars[1].X1);
+            return bars[0].Y2 - bars[0].Y1;
+        }
+        Assert.True(BarHeight("abs(frac(1,2))") > BarHeight("abs(1)") * 1.5);
+    }
+
+    private sealed class StubMeasurer : Calculator.Core.Layout.ITextMeasurer
+    {
+        public double MeasureWidth(string text, double fontSize) => text.Length * fontSize * 0.55;
+    }
+}
