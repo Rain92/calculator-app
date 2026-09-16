@@ -14,6 +14,7 @@ public partial class MainPage : ContentPage
 
     private const int BlinkIntervalMs = 500;
     private IDispatcherTimer? _blinkTimer;
+    private EventHandler? _blinkHandler;
     private bool _caretVisible = true;
 
     private static readonly Color InkColor = Color.FromArgb("#2A2A2A");
@@ -38,17 +39,42 @@ public partial class MainPage : ContentPage
 
     // ===== Display =====
 
+    // The timer's Tick closure captures this page, so a running timer keeps the whole page tree
+    // alive. Android recreates the Activity (and with it MainPage) on a font-scale or locale
+    // change, which would leave one live page per change behind.
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        StartBlinkTimer();
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        StopBlinkTimer();
+    }
+
     private void StartBlinkTimer()
     {
         if (_blinkTimer != null) return;
         _blinkTimer = Dispatcher.CreateTimer();
         _blinkTimer.Interval = TimeSpan.FromMilliseconds(BlinkIntervalMs);
-        _blinkTimer.Tick += (_, _) =>
+        _blinkHandler = (_, _) =>
         {
             _caretVisible = !_caretVisible;
-            ExpressionView.CaretVisible = _caretVisible && !_session.HasCommittedResult;
+            ExpressionView.CaretVisible = _caretVisible && _session.IsEditing;
         };
+        _blinkTimer.Tick += _blinkHandler;
         _blinkTimer.Start();
+    }
+
+    private void StopBlinkTimer()
+    {
+        if (_blinkTimer is null) return;
+        _blinkTimer.Stop();
+        if (_blinkHandler is not null) _blinkTimer.Tick -= _blinkHandler;
+        _blinkHandler = null;
+        _blinkTimer = null;
     }
 
     private void UpdateDisplay()
@@ -56,7 +82,7 @@ public partial class MainPage : ContentPage
         ExpressionView.Content = _session.Editor.Root;
         ExpressionView.Caret = _session.Editor.Cursor;
         _caretVisible = true;
-        ExpressionView.CaretVisible = !_session.HasCommittedResult;
+        ExpressionView.CaretVisible = _session.IsEditing;
 
         ResultView.InkColor = _session.Error is not null ? ErrorColor
             : _session.HasCommittedResult ? ResultColor
@@ -74,7 +100,16 @@ public partial class MainPage : ContentPage
         BtnHyp.IsLatched = _hypActive;
     }
 
+    // Casio semantics: SHIFT applies to the very next key and is then gone, even if that key has
+    // no SHIFT function — otherwise "SHIFT 5 (" inserted abs(▢) instead of "(". hyp is a prefix for
+    // the trig keys only, so it survives the digits typed before them.
     private void ResetShift()
+    {
+        _shiftActive = false;
+        UpdateDisplay();
+    }
+
+    private void ResetModifiers()
     {
         _shiftActive = false;
         _hypActive = false;
@@ -94,13 +129,13 @@ public partial class MainPage : ContentPage
     {
         string text = GetButtonText(sender);
         if (text.Length == 1 && char.IsAsciiDigit(text[0])) _session.Digit(text[0]);
-        UpdateDisplay();
+        ResetShift();
     }
 
     private void OnDecimalClicked(object? sender, EventArgs e)
     {
         _session.DecimalPoint();
-        UpdateDisplay();
+        ResetShift();
     }
 
     private void OnOperatorClicked(object? sender, EventArgs e)
@@ -112,7 +147,7 @@ public partial class MainPage : ContentPage
             case "−": _session.Subtract(); break;
             case "+": _session.Add(); break;
         }
-        UpdateDisplay();
+        ResetShift();
     }
 
     // ===== Clear, delete, equals, S⇔D =====
@@ -120,19 +155,19 @@ public partial class MainPage : ContentPage
     private void OnClearClicked(object? sender, EventArgs e)
     {
         _session.Clear();
-        ResetShift();
+        ResetModifiers();
     }
 
     private void OnDeleteClicked(object? sender, EventArgs e)
     {
         _session.Delete();
-        UpdateDisplay();
+        ResetShift();
     }
 
     private void OnEqualsClicked(object? sender, EventArgs e)
     {
         _session.Evaluate();
-        ResetShift();
+        ResetModifiers();
     }
 
     private void OnToggleDisplayClicked(object? sender, EventArgs e)
@@ -161,7 +196,7 @@ public partial class MainPage : ContentPage
     private void OnCaretRequested(object? sender, Cursor cursor)
     {
         _session.SetCursor(cursor);
-        UpdateDisplay();
+        ResetShift();
     }
 
     // ===== Scientific functions =====
@@ -180,7 +215,7 @@ public partial class MainPage : ContentPage
             _ => plain,
         };
         _session.Function(fn);
-        ResetShift();
+        ResetModifiers();
     }
 
     private void OnLogClicked(object? sender, EventArgs e)
@@ -269,19 +304,19 @@ public partial class MainPage : ContentPage
     private void OnEulerClicked(object? sender, EventArgs e)
     {
         _session.Euler();
-        UpdateDisplay();
+        ResetShift();
     }
 
     private void OnExpClicked(object? sender, EventArgs e)
     {
         _session.Exp10();
-        UpdateDisplay();
+        ResetShift();
     }
 
     private void OnAnsClicked(object? sender, EventArgs e)
     {
         _session.Ans();
-        UpdateDisplay();
+        ResetShift();
     }
 
     // ( key; SHIFT gives |x|.
@@ -316,6 +351,6 @@ public partial class MainPage : ContentPage
     private void OnAngleModeClicked(object? sender, EventArgs e)
     {
         _session.UseRadians = !_session.UseRadians;
-        UpdateDisplay();
+        ResetShift();
     }
 }

@@ -206,13 +206,50 @@ public class EditorTests
     }
 
     [Fact]
-    public void BackspaceAtStartOfFilledBoxStepsOutWithoutDeleting()
+    public void BackspaceAtStartOfABoxStepsIntoTheBoxOnItsLeft()
     {
         var e = Typed("1/2");
         e.MoveLeft();                // denominator start
-        e.Backspace();
-        Assert.Equal(new Cursor(e.Root, 0), e.Cursor);
+        e.Backspace();               // → end of the numerator, exactly where ◀ would go
+        var fraction = (FractionNode)e.Root[0];
+        Assert.Equal(new Cursor(fraction.Numerator, 1), e.Cursor);
         Assert.Equal("frac(1,2)", Text(e));
+    }
+
+    [Fact]
+    public void RepeatedBackspaceEmptiesAndThenRemovesATemplate()
+    {
+        // Stepping straight out in front of the template left no way to delete it at all: the
+        // fraction below never changed however often DEL was pressed, and the cube root deleted
+        // the "7" in front of it instead of itself.
+        foreach (var (build, expected) in new (Action<MathEditor>, string)[]
+                 {
+                     (e => e.InsertFraction(), "frac(7,▢)"),
+                     (e => { var r = new RootNode(withIndex: true); r.Index!.Add(SymbolNode.Digit('3')); e.InsertTemplate(r, r.Radicand); }, "7root(3,▢)"),
+                     (e => { var r = new RootNode(withIndex: false); e.InsertTemplate(r, r.Radicand); }, "7sqrt(▢)"),
+                 })
+        {
+            var e = Typed("7");
+            build(e);
+            Assert.Equal(expected, Text(e));
+            for (int i = 0; i < 4 && !e.IsEmpty; i++) e.Backspace();
+            Assert.True(e.IsEmpty, $"{expected}: DEL never removed the template");
+        }
+    }
+
+    [Fact]
+    public void NestingIsBounded()
+    {
+        // Parser and layout both recurse once per level, and a stack overflow cannot be caught.
+        var e = new MathEditor();
+        for (int i = 0; i < MathEditor.MaxNesting + 20; i++)
+        {
+            var root = new RootNode(withIndex: false);
+            e.InsertTemplate(root, root.Radicand);
+        }
+        int depth = 0;
+        for (var row = e.Cursor.Row; row.ParentRow is not null; row = row.ParentRow) depth++;
+        Assert.Equal(MathEditor.MaxNesting, depth);
     }
 
     // ----- templates -----

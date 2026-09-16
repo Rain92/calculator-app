@@ -40,14 +40,17 @@ public sealed class CalculatorSession
     public string? Error { get; private set; }
     public bool HasCommittedResult => Result is not null;
 
+    /// <summary>True while an expression is being typed or navigated — only then does the caret blink.</summary>
+    public bool IsEditing => !_fresh;
+
     // ----- entry -----
 
     private void BeginInput(bool continuesAnswer)
     {
         Error = null;
+        Result = null;   // any insertion invalidates the number on screen
         if (!_fresh) return;
         _fresh = false;
-        Result = null;
         Editor.Clear();
         if (continuesAnswer) Editor.Insert(SymbolNode.Ans());
     }
@@ -226,6 +229,7 @@ public sealed class CalculatorSession
     {
         Error = null;
         if (_fresh) ResumeEditing();
+        Result = null;   // the expression is about to change
         Editor.Backspace();
     }
 
@@ -235,6 +239,10 @@ public sealed class CalculatorSession
         Result = null;
         Error = null;
         _fresh = false;
+        // The replay cursor is part of the state AC resets. Leaving it mid-history made SHIFT+◀ a
+        // dead key with entries still stored, and let SHIFT+▶ discard whatever was typed after AC.
+        _historyCursor = _history.Count;
+        _draft = null;
     }
 
     /// <summary>◀ — after a result this re-opens the expression with the cursor at its end.</summary>
@@ -257,10 +265,14 @@ public sealed class CalculatorSession
         Editor.SetCursor(cursor);
     }
 
+    /// <summary>
+    /// Re-open the committed expression for editing. The result stays on screen: ◀, ▶ and a tap
+    /// change nothing, and re-previewing would evaluate "Ans×2" against the Ans it had just
+    /// produced — so the displayed number doubled without a single edit.
+    /// </summary>
     private void ResumeEditing()
     {
         _fresh = false;
-        Result = null;
         Error = null;
     }
 
@@ -338,6 +350,13 @@ public sealed class CalculatorSession
             Error = ex.DisplayText;
             _fresh = false;
         }
+        catch (Exception)
+        {
+            // A calculator may not crash on a keystroke. Anything unexpected reads as a math error.
+            Result = null;
+            Error = "Math ERROR";
+            _fresh = false;
+        }
     }
 
     /// <summary>S⇔D: switch the display mode between symbolic and decimal (see <see cref="ShowDecimal"/>).</summary>
@@ -354,6 +373,10 @@ public sealed class CalculatorSession
         catch (CalculatorException)
         {
             return null;
+        }
+        catch (Exception)
+        {
+            return null;   // preview runs on every keypress; it is best-effort, never fatal
         }
     }
 

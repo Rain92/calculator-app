@@ -31,9 +31,26 @@ public sealed class MathEditor
         Cursor = new Cursor(Root, Root.Count);
     }
 
+    /// <summary>
+    /// How deeply templates may nest. Both the parser and the layout engine recurse once per
+    /// level and a StackOverflowException cannot be caught, so the ceiling lives here, at the one
+    /// place nesting is created. Insertions past it are ignored, like keys on a full display.
+    /// </summary>
+    public const int MaxNesting = 64;
+
+    private static int DepthOf(MathRow row)
+    {
+        int depth = 0;
+        for (var r = row.ParentRow; r is not null; r = r.ParentRow) depth++;
+        return depth;
+    }
+
+    private bool TooDeepFor(MathNode node) => node.HasChildRows && DepthOf(Cursor.Row) >= MaxNesting;
+
     /// <summary>Insert a node at the cursor and step past it.</summary>
     public void Insert(MathNode node)
     {
+        if (TooDeepFor(node)) return;
         Cursor.Row.Insert(Cursor.Index, node);
         Cursor = new Cursor(Cursor.Row, Cursor.Index + 1);
     }
@@ -44,6 +61,7 @@ public sealed class MathEditor
     /// </summary>
     public void InsertTemplate(MathNode node, MathRow? enter)
     {
+        if (TooDeepFor(node)) return;
         Insert(node);
         if (enter is not null)
         {
@@ -66,6 +84,7 @@ public sealed class MathEditor
         int start = FindOperandStart(row, end);
 
         var fraction = new FractionNode();
+        if (TooDeepFor(fraction)) return;
         if (start < end && !(row[end - 1] is SymbolNode last && (last.IsBinaryOperator || last.IsOpener || last.Kind == SymbolKind.Comma)))
         {
             for (int i = start; i < end; i++)
@@ -177,7 +196,8 @@ public sealed class MathEditor
     /// <summary>
     /// DEL: remove whatever is directly before the cursor — a symbol, or a whole template
     /// (fraction, root, integral, …) including its contents. At the start of a box the cursor
-    /// steps out in front of the template instead, removing it only if it is entirely empty.
+    /// steps back into the previous box of the same template, and at the start of the first box it
+    /// steps out in front of the template, removing it only if it is entirely empty.
     /// </summary>
     public void Backspace()
     {
@@ -190,6 +210,18 @@ public sealed class MathEditor
         }
 
         if (row.Owner is not { } owner) return;
+        var rows = owner.ChildRows;
+        int rowIndex = IndexOfRow(rows, row);
+        if (rowIndex > 0)
+        {
+            // Step into the box on the left, exactly as ◀ does. Jumping straight out in front of
+            // the template instead left no way to empty it: a fraction with a filled numerator was
+            // undeletable, and a cube root's next DEL ate the character before the radical.
+            var previous = rows[rowIndex - 1];
+            Cursor = new Cursor(previous, previous.Count);
+            return;
+        }
+
         var parent = owner.Parent!;
         int ownerIndex = parent.IndexOf(owner);
         if (owner.AllRowsEmpty)

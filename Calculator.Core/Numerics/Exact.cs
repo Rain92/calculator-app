@@ -37,6 +37,14 @@ public sealed class Exact : IEquatable<Exact>
     private const int MaxDigits = 40;
     private const int MaxPiPower = 6;
 
+    /// <summary>
+    /// A value that is a plain rational — no surd, no π — is kept exact far beyond
+    /// <see cref="MaxDigits"/>: integer results such as 200! (375 digits) are what big-integer
+    /// arithmetic is for, and rationals cost nothing to factor. 3400 bits is a little over
+    /// 1023 decimal digits.
+    /// </summary>
+    public const int MaxRationalBits = 3400;
+
     private readonly ExactTerm[] _terms;
 
     private Exact(ExactTerm[] canonicalTerms) => _terms = canonicalTerms;
@@ -80,14 +88,28 @@ public sealed class Exact : IEquatable<Exact>
     public BigRational? AsRational => IsZero ? BigRational.Zero : IsRational ? _terms[0].Coefficient : null;
     public bool IsInteger => AsRational is { IsInteger: true };
 
-    /// <summary>Sign of the value. Exact for single terms; numeric for sums of surds.</summary>
+    /// <summary>
+    /// Sign of the value. Exact for single terms; for sums of surds the double approximation is
+    /// only trusted while it is far from zero — near-cancelling sums such as (1−√2)²³ lose every
+    /// significant digit in a double, and reporting 0 there would skip the even-root guard and
+    /// make Abs return a negative number.
+    /// </summary>
     public int Sign
     {
         get
         {
             if (IsZero) return 0;
             if (_terms.Length == 1) return _terms[0].Coefficient.Sign;
-            return Math.Sign(ToDouble());
+            double sum = 0, largest = 0;
+            foreach (var t in _terms)
+            {
+                double v = t.ToDouble();
+                sum += v;
+                largest = Math.Max(largest, Math.Abs(v));
+            }
+            if (double.IsFinite(sum) && Math.Abs(sum) > largest * 1e-8) return Math.Sign(sum);
+            var scaled = ScaledValue(out var uncertainty);
+            return BigInteger.Abs(scaled) > uncertainty ? scaled.Sign : 0;
         }
     }
 
@@ -96,6 +118,9 @@ public sealed class Exact : IEquatable<Exact>
         get
         {
             if (_terms.Length > MaxTerms) return false;
+            if (AsRational is { } rational)
+                return BigInteger.Abs(rational.Numerator).GetBitLength() <= MaxRationalBits
+                    && rational.Denominator.GetBitLength() <= MaxRationalBits;
             foreach (var t in _terms)
             {
                 if (t.PiPower > MaxPiPower) return false;
@@ -109,9 +134,62 @@ public sealed class Exact : IEquatable<Exact>
 
     public double ToDouble()
     {
-        double sum = 0;
-        foreach (var t in _terms) sum += t.ToDouble();
+        if (_terms.Length == 0) return 0;
+        if (_terms.Length == 1) return _terms[0].ToDouble();
+        double sum = 0, largest = 0;
+        foreach (var t in _terms)
+        {
+            double v = t.ToDouble();
+            sum += v;
+            largest = Math.Max(largest, Math.Abs(v));
+        }
+        // The terms cancelled away most of the double's significant digits (768398401 − 543339720√2
+        // is 6.5e-10, far below the 1e-7 resolution of either term), so redo the sum exactly.
+        if (double.IsFinite(sum) && Math.Abs(sum) <= largest * 1e-8)
+        {
+            var scaled = ScaledValue(out var uncertainty);
+            // Same test as Sign, so the two never disagree about whether the value is zero.
+            return BigInteger.Abs(scaled) > uncertainty ? new BigRational(scaled, Scale).ToDouble() : 0;
+        }
         return sum;
+    }
+
+    // ----- exact evaluation -----
+
+    // Working precision for evaluating a sum of surds without cancellation: 120 decimal digits,
+    // which is 80 digits more than the widest coefficient MaxDigits admits.
+    private const int ScaleDigits = 120;
+    private static readonly BigInteger Scale = BigInteger.Pow(10, ScaleDigits);
+    private static readonly BigInteger PiScaled = BigInteger.Parse(
+        "3141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117067982148086513282306647");
+    // Bound on |PiScaled^k/Scale^(k-1) − π^k·Scale| for k ≤ MaxPiPower: each step multiplies the
+    // previous error by π and truncates twice, so 3.15^MaxPiPower is ample.
+    private static readonly BigInteger PiUncertainty = new(1000);
+
+    /// <summary>
+    /// The value multiplied by 10^<see cref="ScaleDigits"/> and truncated, together with a bound
+    /// on how far the result can be from the true product. Used where a double cannot decide.
+    /// </summary>
+    private BigInteger ScaledValue(out BigInteger uncertainty)
+    {
+        BigInteger total = BigInteger.Zero, bound = BigInteger.Zero;
+        foreach (var t in _terms)
+        {
+            // √r·Scale and π^k·Scale, each truncated from above by less than one unit.
+            var root = t.Radicand.IsOne ? Scale : IntegerMath.IntegerRoot(t.Radicand * Scale * Scale, 2);
+            var pi = Scale;
+            for (int i = 0; i < t.PiPower; i++) pi = pi * PiScaled / Scale;
+
+            var magnitude = t.Coefficient.Numerator * root / t.Coefficient.Denominator;
+            total += magnitude * pi / Scale;
+
+            // Truncating √r costs |coefficient| units; truncating π^k costs |coefficient·√r| ·
+            // PiUncertainty/Scale; each integer division costs one more unit.
+            var coefficient = BigInteger.Abs(t.Coefficient.Numerator) / t.Coefficient.Denominator + 1;
+            bound += BigInteger.Abs(magnitude) * PiUncertainty / Scale + coefficient * (pi / Scale + 1) + 4;
+        }
+        uncertainty = bound;
+        return total;
     }
 
     // ----- arithmetic -----
@@ -218,7 +296,14 @@ public sealed class Exact : IEquatable<Exact>
         if (n < 1) throw new ArgumentOutOfRangeException(nameof(n));
         if (a.IsZero) return Zero;
         if (a.AsRational is not { } r) return null;
-        if (r.IsNegative) throw new MathErrorException("Root of a negative number");
+        if (r.IsNegative)
+        {
+            // An odd root of a negative rational is perfectly real; only an even one is not.
+            // Throwing for both would break the Try… contract and stop Value.Power falling back.
+            if (n % 2 == 0) throw new MathErrorException("Even root of a negative number");
+            var magnitude = TryNthRoot(FromRational(-r), n);
+            return magnitude is null ? null : -magnitude;
+        }
         if (!IntegerMath.IsPerfectPower(r.Numerator, n, out var num)) return null;
         if (!IntegerMath.IsPerfectPower(r.Denominator, n, out var den)) return null;
         return FromRational(new BigRational(num, den));

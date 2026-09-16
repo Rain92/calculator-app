@@ -26,6 +26,28 @@ public class IntegrationTests
     [InlineData("integral(0,1,integral(0,X,1))", 0.5)]             // nested: ∫₀¹ x dx
     public void DefiniteIntegrals(string expr, double expected) => Assert.Equal(expected, Eval(expr), 9);
 
+    [Theory]
+    // A single 15-point sample of the whole interval never comes near the origin here, and both
+    // rules agreeing on ~0 was indistinguishable from convergence: these all returned 0.
+    [InlineData("integral(0,10000,ℯ^(-X))", 1.0)]
+    [InlineData("integral(0,8000,ℯ^(-X))", 1.0)]
+    [InlineData("integral(-5000,5000,frac(ℯ^(-frac(X^2,2)),sqrt(2π)))", 1.0)]
+    [InlineData("integral(0,100,ℯ^(-1000(X-50)^2))", 0.05604991216397929)]
+    public void WideIntervalsWithLocalisedMassAreFound(string expr, double expected)
+        => Assert.Equal(expected, Eval(expr), 7);
+
+    [Theory]
+    // The segment midpoint is always sampled and bisection splits there again, so every dyadic
+    // point of the interval eventually gets evaluated — an interior singularity aborted the whole
+    // integral, and near a bound a deeply bisected abscissa rounded onto the bound itself.
+    [InlineData("integral(-1,1,ln(abs(X)))", -2.0)]
+    [InlineData("integral(-1,3,ln(abs(X)))", -0.7041631339956709)]
+    [InlineData("integral(-1,1,frac(1,sqrt(abs(X))))", 4.0)]
+    [InlineData("integral(-1,1,frac(sin(X),X))", 1.8921661407343662)]
+    [InlineData("integral(0,1,frac(1,sqrt(1-X)))", 2.0)]
+    public void IntegrableSingularitiesAreStepppedOver(string expr, double expected)
+        => Assert.Equal(expected, Eval(expr), 6);
+
     [Fact]
     public void DegreeModeAppliesInsideTheIntegrand()
         => Assert.Equal(180.0 / Math.PI * 2, Eval("integral(0,180,sin(X))", radians: false), 8);

@@ -32,3 +32,15 @@ public sealed class MathErrorException : CalculatorException
     public MathErrorException(string message) : base(message) { }
     public override string DisplayText => "Math ERROR";
 }
+
+/// <summary>
+/// The expression asked for more arithmetic than one keypress may spend — nested Σ whose budgets
+/// would multiply, for instance. Distinct from <see cref="MathErrorException"/> because the
+/// numeric routines deliberately swallow domain errors for a single sample, and must not swallow
+/// this: it means the whole evaluation has to stop.
+/// </summary>
+public sealed class WorkLimitException : CalculatorException
+{
+    public WorkLimitException(string message = "Too many terms") : base(message) { }
+    public override string DisplayText => "Math ERROR";
+}

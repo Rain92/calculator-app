@@ -115,14 +115,24 @@ public readonly struct BigRational : IEquatable<BigRational>, IComparable<BigRat
 
     public double ToDouble()
     {
-        // Direct conversion overflows to ∞/∞ = NaN for astronomically large parts; shift both
-        // down by the same power of two first so the ratio survives.
-        long bits = Math.Max(BigInteger.Abs(Numerator).GetBitLength(), Denominator.GetBitLength());
-        if (bits <= 1000)
+        if (Numerator.IsZero) return 0;
+        // Direct conversion overflows to ∞ for astronomically large parts, so each part is shifted
+        // into double range *independently* and the exponent difference re-applied afterwards.
+        // Shifting both by the same amount would annihilate the smaller one — for an integer-valued
+        // rational that means dividing by (1 >> shift) == 0, i.e. ∞ for a perfectly finite value.
+        long numBits = BigInteger.Abs(Numerator).GetBitLength();
+        long denBits = Denominator.GetBitLength();
+        if (numBits <= MaxBits && denBits <= MaxBits)
             return (double)Numerator / (double)Denominator;
-        int shift = (int)(bits - 1000);
-        return (double)(Numerator >> shift) / (double)(Denominator >> shift);
+        int numShift = (int)Math.Max(0, numBits - MaxBits);
+        int denShift = (int)Math.Max(0, denBits - MaxBits);
+        double quotient = (double)(Numerator >> numShift) / (double)(Denominator >> denShift);
+        return Math.ScaleB(quotient, numShift - denShift);
     }
+
+    // Comfortably inside the 1024-bit exponent range of a double, so neither shifted part
+    // overflows and ScaleB is left to decide whether the true value is representable at all.
+    private const int MaxBits = 1000;
 
     /// <summary>Parse a decimal literal such as "12", "0.5", ".5", "5." or "-3.25" exactly.</summary>
     public static BigRational Parse(string literal)

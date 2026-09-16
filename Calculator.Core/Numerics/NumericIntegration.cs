@@ -1,10 +1,20 @@
 namespace Calculator.Core.Numerics;
 
 /// <summary>
-/// Adaptive Gauss–Kronrod (7/15) quadrature. Bounds must be finite; the interval with the
-/// largest error estimate is bisected until the total error is negligible or the interval budget
-/// is spent. Sample points are strictly interior, so integrable endpoint singularities such as
-/// ∫₀¹ ln(x) dx work; divergent integrands run out of budget and are reported as a math error.
+/// Adaptive Gauss–Kronrod (7/15) quadrature. Bounds must be finite; the interval with the largest
+/// error estimate is bisected until the total error is negligible or the interval budget is spent.
+/// <para>
+/// The interval is seeded with a uniform subdivision rather than one segment, and no result is
+/// accepted before the first bisection: a single 15-point sample of ∫₀^10000 e^(−x) dx never comes
+/// near the origin, and both rules agreeing on ~0 looked exactly like convergence.
+/// </para>
+/// <para>
+/// Sample points are strictly interior, so integrable endpoint singularities such as ∫₀¹ ln(x) dx
+/// work. A point where the integrand is undefined — the segment midpoint, or a bound that a
+/// deeply bisected abscissa rounds onto — contributes nothing and instead charges the segment for
+/// the contribution it could not see, which vanishes as the segment shrinks around an integrable
+/// singularity and does not for a divergent one.
+/// </para>
 /// </summary>
 public static class NumericIntegration
 {
@@ -43,6 +53,7 @@ public static class NumericIntegration
     };
 
     private const int MaxIntervals = 3000;
+    private const int SeedSegments = 16;
     private const double RelativeTolerance = 1e-12;
     private const double AcceptableTolerance = 1e-7;
 
@@ -52,7 +63,15 @@ public static class NumericIntegration
         if (a == b) return 0;
         if (a > b) return -Integrate(f, b, a);
 
-        var intervals = new List<Segment> { Evaluate(f, a, b) };
+        // Shared boundaries are computed once so neighbouring segments meet exactly.
+        var bounds = new double[SeedSegments + 1];
+        for (int i = 0; i <= SeedSegments; i++) bounds[i] = a + (b - a) * i / SeedSegments;
+        bounds[SeedSegments] = b;
+
+        var intervals = new List<Segment>(SeedSegments);
+        for (int i = 0; i < SeedSegments; i++) intervals.Add(Evaluate(f, bounds[i], bounds[i + 1]));
+
+        bool bisected = false;
         while (true)
         {
             double total = 0, error = 0;
@@ -66,7 +85,7 @@ public static class NumericIntegration
             if (!double.IsFinite(total)) throw new MathErrorException("Integral is undefined");
 
             double scale = Math.Max(1, Math.Abs(total));
-            if (error <= RelativeTolerance * scale) return total;
+            if (bisected && error <= RelativeTolerance * scale) return total;
             if (intervals.Count >= MaxIntervals)
             {
                 if (error <= AcceptableTolerance * scale) return total;
@@ -77,6 +96,7 @@ public static class NumericIntegration
             double mid = 0.5 * (s.Left + s.Right);
             intervals[worst] = Evaluate(f, s.Left, mid);
             intervals.Add(Evaluate(f, mid, s.Right));
+            bisected = true;
         }
     }
 
@@ -86,18 +106,71 @@ public static class NumericIntegration
     {
         double centre = 0.5 * (left + right);
         double half = 0.5 * (right - left);
-        double fc = f(centre);
+        var samples = new Sampler(f);
+
+        double fc = samples.At(centre);
         double kronrod = KronrodWeights[7] * fc;
         double gauss = GaussWeights[3] * fc;
         for (int k = 0; k < 7; k++)
         {
             double dx = half * Nodes[k];
-            double pair = f(centre - dx) + f(centre + dx);
+            double pair = samples.At(centre - dx) + samples.At(centre + dx);
             kronrod += KronrodWeights[k] * pair;
             if (k % 2 == 1) gauss += GaussWeights[k / 2] * pair;
         }
         kronrod *= half;
         gauss *= half;
-        return new Segment(left, right, kronrod, Math.Abs(kronrod - gauss));
+
+        if (samples.Defined == 0)
+        {
+            // A segment too narrow to bisect any further has nothing left to discover: every
+            // abscissa has rounded onto a bound. Its contribution is negligible by construction.
+            if (!(left < centre && centre < right)) return new Segment(left, right, 0, 0);
+            // Otherwise the integrand is defined nowhere here, which no amount of bisection fixes.
+            throw samples.Failure ?? new MathErrorException("Integral is undefined");
+        }
+
+        double error = Math.Abs(kronrod - gauss);
+        // The unseen neighbourhood of an undefined sample is bounded by the segment's width times
+        // the largest value it did see, so this segment is bisected before any other. That bound
+        // shrinks to nothing around an integrable singularity and stays put around a pole.
+        if (samples.Undefined) error += 2 * Math.Abs(half) * Math.Max(samples.Largest, 1);
+        return new Segment(left, right, kronrod, error);
+    }
+
+    /// <summary>Samples the integrand, counting points where it is undefined as zero contributions.</summary>
+    private sealed class Sampler
+    {
+        private readonly Func<double, double> _f;
+
+        public Sampler(Func<double, double> f) => _f = f;
+
+        public int Defined { get; private set; }
+        public bool Undefined { get; private set; }
+        public double Largest { get; private set; }
+        public CalculatorException? Failure { get; private set; }
+
+        public double At(double x)
+        {
+            double value;
+            try
+            {
+                value = _f(x);
+            }
+            catch (CalculatorException e) when (e is not WorkLimitException)
+            {
+                Undefined = true;
+                Failure ??= e;
+                return 0;
+            }
+            if (!double.IsFinite(value))
+            {
+                Undefined = true;
+                return 0;
+            }
+            Defined++;
+            Largest = Math.Max(Largest, Math.Abs(value));
+            return value;
+        }
     }
 }

@@ -11,10 +11,18 @@ namespace Calculator.Core.Evaluation;
 /// </summary>
 public static class RowParser
 {
-    public static Expr Parse(MathRow row)
+    // Every bracket and every template box costs one level of recursion, and a
+    // StackOverflowException cannot be caught — a few thousand nested "(" (holding the key down is
+    // enough) used to terminate the process outright, with no error path at all.
+    private const int MaxDepth = 256;
+
+    public static Expr Parse(MathRow row) => Parse(row, 0);
+
+    private static Expr Parse(MathRow row, int depth)
     {
+        if (depth > MaxDepth) throw new MathErrorException("Expression is nested too deeply");
         if (row.IsEmpty) throw new IncompleteExpressionException();
-        var p = new Parser(row);
+        var p = new Parser(row, depth);
         var expr = p.ParseExpression();
         p.ExpectEnd();
         return expr;
@@ -23,9 +31,23 @@ public static class RowParser
     private sealed class Parser
     {
         private readonly MathRow _row;
+        private readonly int _depth;
         private int _pos;
+        private int _brackets;   // levels opened by "(" or a function inside this row
 
-        public Parser(MathRow row) => _row = row;
+        public Parser(MathRow row, int depth)
+        {
+            _row = row;
+            _depth = depth;
+        }
+
+        /// <summary>Parse one of this node's boxes, one level deeper.</summary>
+        private Expr Child(MathRow row) => Parse(row, _depth + _brackets + 1);
+
+        private void OpenBracket()
+        {
+            if (_depth + ++_brackets > MaxDepth) throw new MathErrorException("Expression is nested too deeply");
+        }
 
         private MathNode? Peek => _pos < _row.Count ? _row[_pos] : null;
         private SymbolNode? PeekSymbol => Peek as SymbolNode;
@@ -126,12 +148,12 @@ public static class RowParser
                         break;
                     case PowerNode power:
                         _pos++;
-                        expr = new BinaryExpr(BinaryOp.Power, expr, Parse(power.Exponent));
+                        expr = new BinaryExpr(BinaryOp.Power, expr, Child(power.Exponent));
                         break;
                     case Exp10Node exp10:
                         _pos++;
                         var ten = new NumberExpr(new BigRational(10));
-                        expr = new BinaryExpr(BinaryOp.Multiply, expr, new BinaryExpr(BinaryOp.Power, ten, Parse(exp10.Exponent)));
+                        expr = new BinaryExpr(BinaryOp.Multiply, expr, new BinaryExpr(BinaryOp.Power, ten, Child(exp10.Exponent)));
                         break;
                     default:
                         return expr;
@@ -168,43 +190,47 @@ public static class RowParser
 
                 case SymbolNode { Kind: SymbolKind.OpenParen }:
                     _pos++;
+                    OpenBracket();
                     var inner = ParseExpression();
+                    _brackets--;
                     ConsumeCloseParen();
                     return inner;
 
                 case SymbolNode { Kind: SymbolKind.Function } fn:
                     _pos++;
+                    OpenBracket();
                     var arg = ParseExpression();
+                    _brackets--;
                     ConsumeCloseParen();
                     return new FunctionExpr(fn.Function, arg);
 
                 case FractionNode f:
                     _pos++;
-                    return new BinaryExpr(BinaryOp.Divide, Parse(f.Numerator), Parse(f.Denominator));
+                    return new BinaryExpr(BinaryOp.Divide, Child(f.Numerator), Child(f.Denominator));
 
                 case RootNode r:
                     _pos++;
-                    return new RootExpr(r.Index is null ? null : Parse(r.Index), Parse(r.Radicand));
+                    return new RootExpr(r.Index is null ? null : Child(r.Index), Child(r.Radicand));
 
                 case LogBaseNode l:
                     _pos++;
-                    return new LogBaseExpr(Parse(l.Base), Parse(l.Argument));
+                    return new LogBaseExpr(Child(l.Base), Child(l.Argument));
 
                 case IntegralNode integral:
                     _pos++;
-                    return new IntegralExpr(Parse(integral.Lower), Parse(integral.Upper), Parse(integral.Integrand));
+                    return new IntegralExpr(Child(integral.Lower), Child(integral.Upper), Child(integral.Integrand));
 
                 case AbsNode abs:
                     _pos++;
-                    return new FunctionExpr(FunctionKind.Abs, Parse(abs.Content));
+                    return new FunctionExpr(FunctionKind.Abs, Child(abs.Content));
 
                 case SumNode sum:
                     _pos++;
-                    return new SumExpr(sum.IsProduct, Parse(sum.Lower), Parse(sum.Upper), Parse(sum.Body));
+                    return new SumExpr(sum.IsProduct, Child(sum.Lower), Child(sum.Upper), Child(sum.Body));
 
                 case DerivativeNode d:
                     _pos++;
-                    return new DerivativeExpr(Parse(d.Point), Parse(d.Body));
+                    return new DerivativeExpr(Child(d.Point), Child(d.Body));
 
                 case SymbolNode { Kind: SymbolKind.CloseParen }:
                     // "()" or "(+)" style holes are still being typed; anything else is a real error.

@@ -190,6 +190,35 @@ public class LayoutTests
     }
 
     [Fact]
+    public void AdjacentSuperscriptsAreStackedNotSideBySide()
+    {
+        // "2 x² x²" is (2²)², a different number from 2²². Both used to be laid out from the same
+        // baseline — the second exponent never saw the first — so they drew pixel-identically.
+        var stacked = Layout("2^(2)^(2)");
+        var single = Layout("2^(22)");
+        var outer = stacked.Commands.OfType<TextCommand>().OrderBy(t => t.X).ToList();
+        Assert.Equal(3, outer.Count);
+        Assert.True(outer[2].Baseline < outer[1].Baseline - 1, "the second exponent sits above the first");
+        Assert.True(outer[2].FontSize < outer[1].FontSize, "the second exponent is drawn smaller");
+        Assert.True(stacked.Height > single.Height, "the stacked form is taller than 2²²");
+    }
+
+    [Fact]
+    public void RootIndexIsReachableByTouch()
+    {
+        // The index box started at dx = 0, exactly where the enclosing row's caret sits, so the
+        // tie in NearestCaret always resolved outwards and the index could not be tapped into.
+        var row = MathText.Parse("root(3,8)");
+        var r = Layout(row);
+        var index = (RootNode)row[0];
+        var slot = r.FindCaret(new Cursor(index.Index!, 0))!;
+        var outside = r.FindCaret(new Cursor(row, 0))!;
+        Assert.True(slot.X > outside.X, "the index caret is distinct from the caret in front of the radical");
+        var hit = r.NearestCaret(slot.X, (slot.Top + slot.Bottom) / 2)!;
+        Assert.Same(index.Index, hit.Cursor.Row);
+    }
+
+    [Fact]
     public void NestedFractionsKeepShrinkingButNotBelowMinimum()
     {
         var r = Layout("frac(1,frac(1,frac(1,frac(1,frac(1,2)))))", 12);

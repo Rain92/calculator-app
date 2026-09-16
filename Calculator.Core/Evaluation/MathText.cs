@@ -59,6 +59,10 @@ public static class MathText
                     case ',': row.Add(SymbolNode.Operator(SymbolKind.Comma)); _i++; continue;
                     case 'π': row.Add(SymbolNode.Pi()); _i++; continue;
                     case 'ℯ': row.Add(SymbolNode.Euler()); _i++; continue;
+                    // The writer emits these as bare "P" and "C" (5P2), which the identifier path
+                    // below would read as the name "P2". No function name starts with a capital.
+                    case 'P': row.Add(SymbolNode.Operator(SymbolKind.Permutation)); _i++; continue;
+                    case 'C': row.Add(SymbolNode.Operator(SymbolKind.Combination)); _i++; continue;
                     case '^':
                         _i++;
                         var power = new PowerNode();

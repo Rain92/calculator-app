@@ -187,7 +187,8 @@ public class SessionTests
         var s = new CalculatorSession();
         s.Digit('1'); s.Digit('2'); s.Evaluate();
         s.Left();
-        Assert.False(s.HasCommittedResult);
+        Assert.True(s.IsEditing);
+        Assert.True(s.HasCommittedResult);   // moving the cursor is not an edit; the result stays put
         Assert.Equal(new Cursor(s.Editor.Root, 2), s.Editor.Cursor);
         s.Right(); // still at end, nothing to do
         s.Digit('3');
@@ -212,6 +213,23 @@ public class SessionTests
         Assert.True(s.Editor.IsEmpty);
         Assert.False(s.HasCommittedResult);
         Assert.Equal(7.0, s.Answer.ToDouble());
+    }
+
+    [Fact]
+    public void ClearAlsoResetsTheReplayCursor()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Add(); s.Digit('2'); s.Evaluate();
+        s.Digit('3'); s.Multiply(); s.Digit('4'); s.Evaluate();
+        s.HistoryBack();
+        s.Clear();
+        // AC left the cursor mid-history: SHIFT+◀ was dead with two entries stored, and SHIFT+▶
+        // replaced whatever had been typed since with an old expression.
+        Assert.True(s.CanHistoryBack);
+        Assert.False(s.CanHistoryForward);
+        s.Digit('9');
+        s.HistoryForward();
+        Assert.Equal("9", Text(s.Editor));
     }
 
     [Fact]

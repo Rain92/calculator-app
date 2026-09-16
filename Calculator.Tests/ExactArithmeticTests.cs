@@ -104,14 +104,60 @@ public class ExactArithmeticTests
     }
 
     [Fact]
-    public void HugeIntermediateValuesFallBackToDecimal()
+    public void BigIntegersStayExactUpToTheRepresentableLimit()
     {
-        // 10^(10^4) exceeds double range → Math ERROR rather than a hang or an exact 10001-digit integer.
-        Assert.Throws<Calculator.Core.MathErrorException>(() => EvalValue("((((10^10)^10)^10)^10)"));
-        // Inside double range but far too big to display: exact bookkeeping is dropped for a plain double.
+        // Integer arithmetic runs in BigInteger, so a 301-digit power is exact — the old 40-digit
+        // ceiling dropped it to a double long before anything forced it to.
         var v = EvalValue("(10^30)^10");
-        Assert.False(v.IsExact);
-        Assert.Equal(1e300, v.ToDouble(), 1e290);
+        Assert.True(v.IsExact);
+        Assert.Equal(System.Numerics.BigInteger.Pow(10, 300), v.Exact!.AsRational!.Value.Numerator);
+
+        // Past ~1023 digits the value can no longer be kept exact, and it is far outside double
+        // range too, so it is a Math ERROR rather than a hang or a 10001-digit integer.
+        Assert.Throws<Calculator.Core.MathErrorException>(() => EvalValue("((((10^10)^10)^10)^10)"));
+    }
+
+    [Theory]
+    [InlineData("200!", 375)]                 // the headline case: 200! does not fit a double at all
+    [InlineData("100!", 158)]
+    [InlineData("2^2000", 603)]
+    [InlineData("ncr(200,100)", 59)]
+    public void LargeIntegerResultsAreExact(string expr, int digits)
+    {
+        var v = EvalValue(expr);
+        Assert.True(v.IsExact);
+        var n = v.Exact!.AsRational!.Value;
+        Assert.True(n.IsInteger);
+        Assert.Equal(digits, Calculator.Core.Numerics.IntegerMath.DigitCount(n.Numerator));
+    }
+
+    [Theory]
+    [InlineData("200!", "7.886578674E(374)")]         // no double can hold this; the digits come from the integer
+    [InlineData("100!", "9.332621544E(157)")]
+    [InlineData("99999999*999999", "99999899000001")] // 14 digits, all of them real
+    [InlineData("1234567890123", "1234567890123")]
+    [InlineData("2^40", "1099511627776")]
+    [InlineData("3^27", "7625597484987")]
+    public void LargeIntegersDisplayEveryDigitTheyHave(string expr, string expected)
+        => Assert.Equal(expected, Text(ValueFormatter.ToRow(EvalValue(expr), decimalMode: true)));
+
+    [Fact]
+    public void CancellingSurdSumsKeepTheirValueAndTheirSign()
+    {
+        // 768398401 − 543339720√2 is 6.5e-10, and both terms are ~7.7e8: adding their doubles
+        // leaves nothing at all. Collapsing it to 0 also made Sign report 0, which skipped the
+        // even-root guard and let Abs return a negative number.
+        var value = EvalValue("(sqrt(2)-1)^(24)");
+        Assert.True(value.IsExact);
+        Assert.Equal(6.507041130607454e-10, value.ToDouble(), 1e-20);
+        Assert.Equal(1, value.Exact!.Sign);
+        Assert.Equal("6.507041131E(-10)", Text(ValueFormatter.ToRow(value, decimalMode: true)));
+
+        var negative = EvalValue("(1-sqrt(2))^(23)");
+        Assert.Equal(-1, negative.Exact!.Sign);
+        Assert.Equal(1.5709386948432074e-9, EvalValue("abs((1-sqrt(2))^(23))").ToDouble(), 1e-20);
+        Assert.Throws<Calculator.Core.MathErrorException>(() => EvalValue("sqrt((1-sqrt(2))^(23))"));
+        Assert.Equal(-21.152966088469032, EvalValue("ln((sqrt(2)-1)^(24))").ToDouble(), 1e-9);
     }
 
     // ----- display of exact values -----

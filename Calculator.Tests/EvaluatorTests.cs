@@ -1,4 +1,6 @@
 using Calculator.Core;
+using Calculator.Core.Editing;
+using Calculator.Core.Numerics;
 using Xunit;
 using static Calculator.Tests.TestHelpers;
 
@@ -183,8 +185,53 @@ public class EvaluatorTests
     [InlineData("0.5!")]
     [InlineData("(-1)!")]
     [InlineData("(-3)!")]
-    [InlineData("200!")]
+    [InlineData("1000!")]          // 2568 digits: past what can be kept exact, and far past a double
     public void InvalidFactorialsAreMathErrors(string expr) => Assert.Throws<MathErrorException>(() => Eval(expr));
+
+    [Theory]
+    // Factorials, nPr and nCr are integer-in, integer-out and run in BigInteger. They used to be
+    // capped at 170 — the largest factorial that fits a double — although nPr and nCr never needed
+    // it, and 170! then failed anyway because its exact value could not be converted back.
+    [InlineData("170!", "7.257415615E+306")]
+    [InlineData("200!", "7.886578674E+374")]
+    [InlineData("ncr(171,1)", "171")]
+    [InlineData("ncr(1000,1)", "1000")]
+    [InlineData("ncr(200,2)", "19900")]
+    [InlineData("ncr(500,499)", "500")]
+    [InlineData("npr(300,2)", "89700")]
+    [InlineData("ncr(200,100)", "9.054851466E+58")]
+    public void BigCombinatorics(string expr, string expected)
+    {
+        var value = EvalValue(expr);
+        Assert.True(value.IsExact);
+        Assert.Equal(expected, NumberFormat.FormatExact(value.Exact!.AsRational!.Value));
+    }
+
+    [Theory]
+    // Math.Pow is NaN for any negative base with a fractional exponent, but an odd denominator
+    // makes the root real. The exact path handles the clean cases; this is the fallback.
+    [InlineData("(-8)^(1/3)", -2)]
+    [InlineData("(-2)^(2/3)", 1.5874010519681994)]
+    [InlineData("(-2)^(1/3)", -1.2599210498948732)]
+    [InlineData("(-32)^(1/5)", -2)]
+    public void OddRootsOfNegativeBases(string expr, double expected) => Assert.Equal(expected, Eval(expr), 10);
+
+    [Theory]
+    [InlineData("(-2)^(1/2)")]
+    [InlineData("(-2)^(3/4)")]
+    public void EvenRootsOfNegativeBasesAreMathErrors(string expr) => Assert.Throws<MathErrorException>(() => Eval(expr));
+
+    [Fact]
+    public void ExtremeExponentsDoNotEscapeAsUnhandledExceptions()
+    {
+        // Math.Abs(int.MinValue) throws OverflowException, which is not a CalculatorException, so
+        // it escaped the session's catch during live preview — before "=" was even pressed.
+        foreach (string expr in new[] { "2^-2147483648", "2^2147483648", "2^-2147483647", "2^2147483647" })
+        {
+            var error = Record.Exception(() => Eval(expr));
+            Assert.True(error is null or CalculatorException, $"{expr} threw {error?.GetType().Name}");
+        }
+    }
 
     [Theory]
     [InlineData("npr(8,2)", 56)]
@@ -243,6 +290,37 @@ public class EvaluatorTests
     [InlineData("sin(0", 0)]
     [InlineData("((2+3", 5)]
     public void MissingClosingBracketsAreTolerated(string expr, double expected) => Assert.Equal(expected, Eval(expr), 10);
+
+    [Theory]
+    // sin/cos/tan used to be quantised to 14 significant digits before being stored, which is a
+    // ~1e-14 perturbation of the value itself — invisible until something subtracts or divides.
+    [InlineData("1-cos(0.001)", 4.999999583255033e-7)]
+    [InlineData("frac(1,1-cos(0.001))", 2000000.1666980009)]
+    [InlineData("frac(sin(2*10^(-15)),10^(-15))", 2.0)]
+    public void TrigResultsAreNotQuantisedBeforeUse(string expr, double expected)
+        => Assert.Equal(expected, Eval(expr), Math.Abs(expected) * 1e-11);
+
+    [Theory]
+    // ln(200!) is 863 — an ordinary number even though 200! itself is far outside double range,
+    // so the logarithm is taken from the integer rather than from its (infinite) approximation.
+    [InlineData("ln(200!)", 863.2319871924054)]
+    [InlineData("log10(200!)", 374.8968886400403)]
+    [InlineData("logbase(2,200!)", 1245.3805070592084)]
+    [InlineData("ln(frac(1,200!))", -863.2319871924054)]
+    [InlineData("log10(10^(400))", 400.0)]
+    public void LogarithmsOfValuesOutsideDoubleRange(string expr, double expected)
+        => Assert.Equal(expected, Eval(expr), Math.Abs(expected) * 1e-9);
+
+    [Fact]
+    public void DeeplyNestedBracketsAreRefusedNotFatal()
+    {
+        // Recursion here is one level per bracket, and a StackOverflowException cannot be caught:
+        // a few thousand of these (holding the key down is enough) terminated the process.
+        var row = new Calculator.Core.Editing.MathRow();
+        for (int i = 0; i < 20000; i++) row.Add(SymbolNode.Operator(SymbolKind.OpenParen));
+        row.Add(SymbolNode.Digit('1'));
+        Assert.Throws<MathErrorException>(() => new Calculator.Core.Evaluation.Evaluator(true).Evaluate(row));
+    }
 
     [Fact]
     public void EmptyRowIsIncomplete()

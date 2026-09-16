@@ -32,8 +32,34 @@ public class SumAndDerivativeTests
     [Theory]
     [InlineData("sum(1,frac(1,2),X)")]
     [InlineData("sum(0.5,3,X)")]
-    [InlineData("sum(1,10^7,1)")]
     public void SumMathErrors(string expr) => Assert.Throws<MathErrorException>(() => Eval(expr));
+
+    [Theory]
+    [InlineData("sum(1,10^7,1)")]
+    // One budget is shared by every loop in an evaluation. A per-Σ limit let these multiply to
+    // 4×10¹⁰ iterations on the UI thread — with Preview() running on every keypress and no abort.
+    [InlineData("sum(1,199999,sum(1,199999,1))")]
+    [InlineData("sum(1,1000,sum(1,1000,X))")]
+    public void TooMuchWorkIsRefusedQuickly(string expr)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Throws<WorkLimitException>(() => Eval(expr));
+        Assert.True(started.ElapsedMilliseconds < 5000, $"{expr} took {started.ElapsedMilliseconds} ms to refuse");
+    }
+
+    [Theory]
+    // Derivatives that a fixed step size got wrong: h = 1e-3·|x| left the stencil's region of
+    // validity for trig (sin at 10000 came back with the wrong sign), and the snap to a grid set by
+    // |f(x)| turned a correct derivative into 0 whenever the function had a large additive constant.
+    [InlineData("deriv(1000,sin(X))", 0.5623790762907029)]
+    [InlineData("deriv(10000,sin(X))", -0.9521553682590148)]
+    [InlineData("deriv(100,sin(X))", 0.8623188722876839)]
+    [InlineData("deriv(1,10^12+X^2)", 2)]
+    [InlineData("deriv(2,10^6+X^2)", 4)]
+    [InlineData("deriv(3,123456+X^2)", 6)]
+    [InlineData("deriv(10^9,ln(X))", 1e-9)]
+    public void DerivativesOfAwkwardFunctions(string expr, double expected)
+        => Assert.Equal(expected, Eval(expr), Math.Abs(expected) * 1e-8 + 1e-12);
 
     [Theory]
     [InlineData("deriv(2,X^2)", 4)]
@@ -100,11 +126,18 @@ public class SumAndDerivativeTests
         Assert.Equal("frac(1,4)", Text(s.ResultRow()!));
     }
 
+    [Theory]
+    [InlineData("sum(1,10,X)+prod(1,3,X)-deriv(2,X^(2))+50%")]
+    [InlineData("5P2+5C2")]          // what the writer emits for nPr/nCr; the reader rejected it
+    [InlineData("2^(3^(2))")]
+    [InlineData("(5)P(2)")]
+    public void RoundTripText(string text) => Assert.Equal(text, Text(MathText.Parse(text)));
+
     [Fact]
-    public void RoundTripText()
+    public void PermutationTextRoundTripsThroughTheWriter()
     {
-        const string text = "sum(1,10,X)+prod(1,3,X)-deriv(2,X^(2))+50%";
-        Assert.Equal(text, Text(MathText.Parse(text)));
+        var row = MathText.Parse("npr(5,2)");
+        Assert.Equal(Text(row), Text(MathText.Parse(Text(row))));
     }
 
     // ----- history -----

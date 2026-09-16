@@ -50,24 +50,37 @@ public sealed class Evaluator
         _ => throw new ArgumentOutOfRangeException(nameof(expr)),
     };
 
-    // Beyond this many terms the sum switches to double arithmetic (exact rationals would grow
-    // huge denominators); beyond MaxSumTerms it is refused to keep live preview responsive.
+    // Beyond this many terms a sum switches to double arithmetic (exact rationals would grow huge
+    // denominators).
     private const int ExactSumTerms = 2000;
-    private const int MaxSumTerms = 200_000;
+
+    // Every loop in one evaluation draws on this single budget, which is what keeps live preview
+    // responsive: a per-Σ limit let nested Σ multiply their allowances to 4×10¹⁰ iterations, and
+    // Preview() runs synchronously on the UI thread on every keypress with no way to abort.
+    private const int MaxWorkUnits = 200_000;
+
+    private int _work = MaxWorkUnits;
+
+    private void ChargeWork()
+    {
+        if (--_work < 0) throw new WorkLimitException();
+    }
 
     private Value Sum(SumExpr sum)
     {
         if (!Evaluate(sum.Lower).TryGetInteger(out var from) || !Evaluate(sum.Upper).TryGetInteger(out var to))
             throw new MathErrorException("Σ bounds must be integers");
-        if (to - from >= MaxSumTerms) throw new MathErrorException("Too many terms");
+        var terms = to - from + 1;
+        if (terms > _work) throw new WorkLimitException();
 
-        bool exact = to - from < ExactSumTerms;
+        bool exact = terms <= ExactSumTerms;
         var saved = _variable;
         try
         {
             var acc = sum.IsProduct ? Value.One : Value.Zero;
             for (var k = from; k <= to; k++)
             {
+                ChargeWork();
                 _variable = exact ? Value.FromRational(new BigRational(k)) : Value.FromDouble((double)k);
                 var term = Evaluate(sum.Body);
                 acc = sum.IsProduct ? acc * term : acc + term;
@@ -88,6 +101,7 @@ public sealed class Evaluator
         {
             double result = NumericDifferentiation.Derivative(x =>
             {
+                ChargeWork();
                 _variable = Value.FromDouble(x);
                 return Evaluate(derivative.Body).ToDouble();
             }, point);
@@ -108,6 +122,7 @@ public sealed class Evaluator
         {
             double result = NumericIntegration.Integrate(x =>
             {
+                ChargeWork();
                 _variable = Value.FromDouble(x);
                 return Evaluate(integral.Integrand).ToDouble();
             }, lower, upper);

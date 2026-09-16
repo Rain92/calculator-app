@@ -124,11 +124,16 @@ public static class MathLayout
             {
                 switch (row[i])
                 {
+                    // A script is itself something the next script has to clear, so prevAscent is
+                    // updated here too. Without it two adjacent exponents shared one baseline and
+                    // "2 x² x²" drew pixel-identically to 2²² — a different number.
                     case PowerNode p:
                         parts[i] = LayoutSuperscript(p.Exponent, s, prevAscent);
+                        prevAscent = parts[i].Ascent;
                         break;
                     case Exp10Node e:
                         parts[i] = LayoutExp10(e, s);
+                        prevAscent = parts[i].Ascent;
                         break;
                     default:
                         prevAscent = parts[i].Ascent;
@@ -309,12 +314,16 @@ public static class MathLayout
             double signWidth = Math.Max(0.5 * s, 0.5 * s + 0.12 * (height - 0.95 * s));
 
             Box? index = null;
+            // The index box is inset rather than flush with the left edge: at dx = 0 its first
+            // caret slot coincided exactly with the enclosing row's, and the tie in NearestCaret
+            // always resolved outwards, leaving the index unreachable by touch.
+            double indexX = 0.08 * s;
             double indexDy = 0, signX = 0;
             if (r.Index is not null)
             {
                 index = LayoutRow(r.Index, Scaled(s, _options.RootIndexScale));
                 indexDy = vinculumY + 0.45 * height - index.Descent;
-                signX = Math.Max(0, index.Width - 0.25 * signWidth);
+                signX = Math.Max(indexX, indexX + index.Width - 0.25 * signWidth);
             }
 
             double radX = signX + signWidth + padR;
@@ -326,7 +335,7 @@ public static class MathLayout
                 Ascent = Math.Max(-vinculumY + thickness, index is null ? 0 : -indexDy + index.Ascent),
                 Descent = bottom,
             };
-            if (index is not null) box.Children.Add((index, 0, indexDy));
+            if (index is not null) box.Children.Add((index, indexX, indexDy));
             box.Children.Add((rad, radX, 0));
             box.Commands.Add(new PolylineCommand(new[]
             {

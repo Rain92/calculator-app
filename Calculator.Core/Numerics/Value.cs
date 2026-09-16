@@ -85,6 +85,10 @@ public readonly struct Value
         return FromDouble(a.ToDouble() / b.ToDouble());
     }
 
+    // Past this an exact result is impossible anyway, and TryPowInt's repeated squaring abandons
+    // the attempt after a handful of steps, so the cap costs nothing.
+    private const int MaxExactExponent = 100_000;
+
     public static Value Power(Value @base, Value exponent)
     {
         if (@base.IsExact && exponent._exact?.AsRational is { } e)
@@ -94,7 +98,10 @@ public readonly struct Value
                 if (e.IsNegative) throw new MathErrorException("Division by zero");
                 return e.IsZero ? One : Zero;
             }
-            if (e.TryGetInt32(out int k) && Math.Abs(k) <= 512)
+            // The range is checked before the absolute value is taken: TryGetInt32 accepts
+            // int.MinValue and Math.Abs(int.MinValue) throws, so "2^-2147483648" used to escape
+            // the calculator as an unhandled OverflowException — during live preview, before "=".
+            if (e.TryGetInt32(out int k) && k >= -MaxExactExponent && k <= MaxExactExponent)
             {
                 var pow = Numerics.Exact.TryPowInt(@base._exact!, Math.Abs(k));
                 if (pow is not null && k < 0) pow = Numerics.Exact.TryDivide(Numerics.Exact.One, pow);
@@ -113,9 +120,19 @@ public readonly struct Value
                 }
             }
         }
-        double result = Math.Pow(@base.ToDouble(), exponent.ToDouble());
+        double baseValue = @base.ToDouble(), exponentValue = exponent.ToDouble();
+        double result = Math.Pow(baseValue, exponentValue);
+        // Math.Pow is NaN for every negative base with a fractional exponent, but a^(p/q) with an
+        // odd q is a perfectly real number: (−2)^(2/3) is +∛4, not "Math ERROR".
+        if (double.IsNaN(result) && baseValue < 0
+            && exponent._exact?.AsRational is { } rational && !rational.Denominator.IsEven)
+        {
+            double magnitude = Math.Pow(-baseValue, exponentValue);
+            result = rational.Numerator.IsEven ? magnitude : -magnitude;
+        }
         return FromDouble(result);
     }
+
 
     /// <summary>Principal n-th root (n ≥ 1). Odd n accepts negative radicands.</summary>
     public static Value NthRoot(Value index, Value radicand)
@@ -161,25 +178,37 @@ public readonly struct Value
 
     // ----- combinatorics -----
 
-    private static int RequireCount(Value v, string what, int max = 170)
+    // An argument larger than this is a typo, not a calculation. The size guard inside each loop
+    // stops the arithmetic long before the count matters, so this only keeps nonsense from spinning.
+    private const int MaxCombinatoricInput = 1_000_000;
+
+    private static int RequireCount(Value v, string what)
     {
         if (!v.TryGetInteger(out var n) || n.Sign < 0)
             throw new MathErrorException($"{what} requires a non-negative integer");
-        if (n > max) throw new MathErrorException($"{what} argument too large");
+        if (n > MaxCombinatoricInput) throw new MathErrorException($"{what} argument too large");
         return (int)n;
     }
 
+    /// <summary>Abandons a growing integer product once it leaves the exactly representable range.</summary>
+    private static void RequireInBounds(BigInteger running, string what)
+    {
+        if (running.GetBitLength() > Numerics.Exact.MaxRationalBits)
+            throw new MathErrorException($"{what} result is too large");
+    }
+
+    // These three are integer-in, integer-out and run entirely in BigInteger: the only limit is
+    // how large a result can still be kept exact, so 200! (375 digits) and 200 nCr 100 both work.
     public static Value Factorial(Value a)
     {
         int n = RequireCount(a, "Factorial");
-        return FromExact(Numerics.Exact.FromInteger(FactorialBig(n)));
-    }
-
-    private static BigInteger FactorialBig(int n)
-    {
         BigInteger result = BigInteger.One;
-        for (int i = 2; i <= n; i++) result *= i;
-        return result;
+        for (int i = 2; i <= n; i++)
+        {
+            result *= i;
+            RequireInBounds(result, "Factorial");
+        }
+        return FromExact(Numerics.Exact.FromInteger(result));
     }
 
     public static Value Permutation(Value n, Value r)
@@ -187,7 +216,11 @@ public readonly struct Value
         int ni = RequireCount(n, "nPr"), ri = RequireCount(r, "nPr");
         if (ri > ni) throw new MathErrorException("nPr requires r ≤ n");
         BigInteger result = BigInteger.One;
-        for (int i = ni - ri + 1; i <= ni; i++) result *= i;
+        for (int i = ni - ri + 1; i <= ni; i++)
+        {
+            result *= i;
+            RequireInBounds(result, "nPr");
+        }
         return FromExact(Numerics.Exact.FromInteger(result));
     }
 
@@ -197,24 +230,32 @@ public readonly struct Value
         if (ri > ni) throw new MathErrorException("nCr requires r ≤ n");
         ri = Math.Min(ri, ni - ri);
         BigInteger result = BigInteger.One;
-        for (int i = 1; i <= ri; i++) result = result * (ni - ri + i) / i;
+        for (int i = 1; i <= ri; i++)
+        {
+            result = result * (ni - ri + i) / i;
+            RequireInBounds(result, "nCr");
+        }
         return FromExact(Numerics.Exact.FromInteger(result));
     }
 
     // ----- transcendental functions -----
 
+    // The results are stored as computed, not quantised: rounding sin/cos to 14 digits before
+    // storing them perturbed the value by ~1e-14, which any later subtraction or division exposed
+    // (1 − cos(0.001) came out wrong from its 8th digit). Exactly representable angles are already
+    // handled by ExactFunctions, which is what makes sin(π) exactly 0.
     public static Value Sin(Value angle, bool radians)
-        => ExactFunctions.TrySin(angle, radians, out var exact) ? exact : FromDouble(NumberFormat.RoundTrig(Math.Sin(ToRadians(angle, radians))));
+        => ExactFunctions.TrySin(angle, radians, out var exact) ? exact : FromDouble(Math.Sin(ToRadians(angle, radians)));
 
     public static Value Cos(Value angle, bool radians)
-        => ExactFunctions.TryCos(angle, radians, out var exact) ? exact : FromDouble(NumberFormat.RoundTrig(Math.Cos(ToRadians(angle, radians))));
+        => ExactFunctions.TryCos(angle, radians, out var exact) ? exact : FromDouble(Math.Cos(ToRadians(angle, radians)));
 
     public static Value Tan(Value angle, bool radians)
     {
         if (ExactFunctions.TryTan(angle, radians, out var exact)) return exact;
         double rad = ToRadians(angle, radians);
-        if (Math.Abs(NumberFormat.RoundTrig(Math.Cos(rad))) < 1e-15) throw new MathErrorException("tan is undefined here");
-        return FromDouble(NumberFormat.RoundTrig(Math.Tan(rad)));
+        if (Math.Abs(Math.Cos(rad)) < 1e-15) throw new MathErrorException("tan is undefined here");
+        return FromDouble(Math.Tan(rad));
     }
 
     public static Value Asin(Value x, bool radians)
@@ -238,18 +279,44 @@ public readonly struct Value
     public static Value Ln(Value x)
     {
         if (x._exact is { } e && e.Equals(Numerics.Exact.One)) return Zero;
-        return FromDouble(Math.Log(x.ToDouble()));
+        return FromDouble(NaturalLog(x));
     }
 
     public static Value Log10(Value x)
-        => ExactFunctions.TryLog10(x, out var exact) ? exact : FromDouble(Math.Log10(x.ToDouble()));
+    {
+        if (ExactFunctions.TryLog10(x, out var exact)) return exact;
+        if (OutsideDoubleRange(x, out var rational))
+            return FromDouble(BigInteger.Log10(rational.Numerator) - BigInteger.Log10(rational.Denominator));
+        return FromDouble(Math.Log10(x.ToDouble()));
+    }
 
     public static Value LogBase(Value @base, Value x)
     {
         if (ExactFunctions.TryLogBase(@base, x, out var exact)) return exact;
         double b = @base.ToDouble();
         if (b <= 0 || b == 1) throw new MathErrorException("Invalid logarithm base");
-        return FromDouble(Math.Log(x.ToDouble()) / Math.Log(b));
+        return FromDouble(NaturalLog(x) / Math.Log(b));
+    }
+
+    /// <summary>
+    /// ln taken from the rational itself when the value is too large or too small for a double.
+    /// ln(200!) is 863, a perfectly ordinary number, even though 200! itself overflows.
+    /// </summary>
+    private static double NaturalLog(Value x)
+    {
+        if (OutsideDoubleRange(x, out var rational))
+            return BigInteger.Log(rational.Numerator) - BigInteger.Log(rational.Denominator);
+        return Math.Log(x.ToDouble());
+    }
+
+    private static bool OutsideDoubleRange(Value x, out BigRational rational)
+    {
+        rational = default;
+        double approximation = x.ToDouble();
+        if (double.IsFinite(approximation) && approximation != 0) return false;
+        if (x._exact?.AsRational is not { Sign: > 0 } r) return false;
+        rational = r;
+        return true;
     }
 
     private static double ToRadians(Value angle, bool radians) => radians ? angle.ToDouble() : angle.ToDouble() * Math.PI / 180.0;

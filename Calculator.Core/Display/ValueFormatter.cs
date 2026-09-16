@@ -20,7 +20,7 @@ public static class ValueFormatter
     {
         if (!decimalMode && value.Exact is { } exact && CanShowExact(exact))
             return ExactRow(exact);
-        return DecimalRow(value.ToDouble());
+        return DecimalRow(value);
     }
 
     public static MathRow TextRow(string text)
@@ -30,10 +30,21 @@ public static class ValueFormatter
         return row;
     }
 
+    /// <summary>
+    /// Decimal form of a value. An exact rational is formatted from the rational itself, so a
+    /// 14-digit integer keeps all of its digits and 200! still gets a mantissa and an exponent
+    /// instead of the "Math ERROR" its (infinite) double approximation would produce.
+    /// </summary>
+    public static MathRow DecimalRow(Value value)
+        => TextToRow(value.Exact?.AsRational is { } rational
+            ? NumberFormat.FormatExact(rational)
+            : NumberFormat.FormatDecimal(value.ToDouble()));
+
     /// <summary>Decimal form: digits, and "×10ⁿ" for E notation (2.43×10¹⁸ instead of 2.43E+18).</summary>
-    public static MathRow DecimalRow(double value)
+    public static MathRow DecimalRow(double value) => TextToRow(NumberFormat.FormatDecimal(value));
+
+    private static MathRow TextToRow(string text)
     {
-        string text = NumberFormat.FormatDecimal(value);
         var row = new MathRow();
         if (text == "Math ERROR") { row.Add(SymbolNode.PlainText(text)); return row; }
 
