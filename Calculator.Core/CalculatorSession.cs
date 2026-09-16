@@ -2,6 +2,7 @@ using Calculator.Core.Display;
 using Calculator.Core.Editing;
 using Calculator.Core.Evaluation;
 using Calculator.Core.Numerics;
+using Calculator.Core.Symbolic;
 
 namespace Calculator.Core;
 
@@ -37,8 +38,17 @@ public sealed class CalculatorSession
     /// <summary>The committed result currently on screen, or null while editing.</summary>
     public Value? Result { get; private set; }
 
+    /// <summary>
+    /// The committed result when it is an expression in X rather than a number — what d/dX with
+    /// an empty point box produces. Mutually exclusive with <see cref="Result"/>.
+    /// </summary>
+    private MathRow? _symbolicResult;
+
+    /// <summary>True when the result on screen is symbolic; S⇔D has nothing to convert then.</summary>
+    public bool HasSymbolicResult => _symbolicResult is not null;
+
     public string? Error { get; private set; }
-    public bool HasCommittedResult => Result is not null;
+    public bool HasCommittedResult => Result is not null || _symbolicResult is not null;
 
     /// <summary>True while an expression is being typed or navigated — only then does the caret blink.</summary>
     public bool IsEditing => !_fresh;
@@ -48,11 +58,24 @@ public sealed class CalculatorSession
     private void BeginInput(bool continuesAnswer)
     {
         Error = null;
+        var symbolic = _symbolicResult;
         Result = null;   // any insertion invalidates the number on screen
+        _symbolicResult = null;
         if (!_fresh) return;
         _fresh = false;
         Editor.Clear();
-        if (continuesAnswer) Editor.Insert(SymbolNode.Ans());
+        if (!continuesAnswer) return;
+        if (symbolic is null)
+        {
+            Editor.Insert(SymbolNode.Ans());
+            return;
+        }
+        // An operator after a symbolic result continues from the expression, not from Ans — Ans
+        // still holds the last *number*, which has nothing to do with the derivative on screen.
+        // The brackets stop "2X" followed by x² from meaning 2X² instead of (2X)².
+        Editor.Insert(SymbolNode.Operator(SymbolKind.OpenParen));
+        foreach (var node in symbolic.Items) Editor.Insert(node.Clone());
+        Editor.Insert(SymbolNode.Operator(SymbolKind.CloseParen));
     }
 
     public void Digit(char c) { BeginInput(false); Editor.Insert(SymbolNode.Digit(c)); }
@@ -230,6 +253,7 @@ public sealed class CalculatorSession
         Error = null;
         if (_fresh) ResumeEditing();
         Result = null;   // the expression is about to change
+        _symbolicResult = null;
         Editor.Backspace();
     }
 
@@ -237,6 +261,7 @@ public sealed class CalculatorSession
     {
         Editor.Clear();
         Result = null;
+        _symbolicResult = null;
         Error = null;
         _fresh = false;
         // The replay cursor is part of the state AC resets. Leaving it mid-history made SHIFT+◀ a
@@ -311,6 +336,7 @@ public sealed class CalculatorSession
     {
         Editor.Load(row);
         Result = null;
+        _symbolicResult = null;
         Error = null;
         _fresh = false;
     }
@@ -337,26 +363,52 @@ public sealed class CalculatorSession
         if (Editor.IsEmpty) return;
         try
         {
-            var value = new Evaluator(UseRadians, Answer).Evaluate(Editor.Root);
-            Result = value;
-            Answer = value;
+            var expr = RowParser.Parse(Editor.Root);
+            if (SymbolicMath.IsIndefinite(expr)) EvaluateSymbolically(expr);
+            else
+            {
+                var value = new Evaluator(UseRadians, Answer).Evaluate(expr);
+                Result = value;
+                Answer = value;
+            }
             _fresh = true;
             Editor.MoveToEnd();
             Remember(Editor.Root);
         }
         catch (CalculatorException ex)
         {
-            Result = null;
-            Error = ex.DisplayText;
-            _fresh = false;
+            Fail(ex.DisplayText);
         }
         catch (Exception)
         {
             // A calculator may not crash on a keystroke. Anything unexpected reads as a math error.
-            Result = null;
-            Error = "Math ERROR";
-            _fresh = false;
+            Fail("Math ERROR");
         }
+    }
+
+    /// <summary>d/dX with an empty point box: differentiate algebraically instead of sampling.</summary>
+    private void EvaluateSymbolically(Expr expr)
+    {
+        var resolved = SymbolicMath.Resolve(expr, UseRadians, Answer);
+        if (resolved is NumberExpr number)
+        {
+            // The derivative turned out to be constant (d/dX of 5X, say), so it is an ordinary
+            // answer: it goes into Ans and S⇔D applies to it like any other.
+            var value = Value.FromRational(number.Value);
+            Result = value;
+            Answer = value;
+            return;
+        }
+        // Ans keeps its previous value: an expression in X is not a number.
+        _symbolicResult = ExprRenderer.ToRow(resolved);
+    }
+
+    private void Fail(string error)
+    {
+        Result = null;
+        _symbolicResult = null;
+        Error = error;
+        _fresh = false;
     }
 
     /// <summary>S⇔D: switch the display mode between symbolic and decimal (see <see cref="ShowDecimal"/>).</summary>
@@ -384,6 +436,7 @@ public sealed class CalculatorSession
     public MathRow? ResultRow()
     {
         if (Error is not null) return ValueFormatter.TextRow(Error);
+        if (_symbolicResult is { } symbolic) return symbolic;
         if (Result is { } result) return ValueFormatter.ToRow(result, ShowDecimal);
         if (Editor.IsEmpty) return ValueFormatter.DecimalRow(0);
         var preview = Preview();

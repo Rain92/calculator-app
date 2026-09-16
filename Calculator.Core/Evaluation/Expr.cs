@@ -33,5 +33,8 @@ public sealed record IntegralExpr(Expr Lower, Expr Upper, Expr Integrand) : Expr
 /// <summary>Σ (or Π when IsProduct) of Body for integer X from Lower to Upper; exact when the terms are.</summary>
 public sealed record SumExpr(bool IsProduct, Expr Lower, Expr Upper, Expr Body) : Expr;
 
-/// <summary>Numeric derivative of Body with respect to X at Point.</summary>
-public sealed record DerivativeExpr(Expr Point, Expr Body) : Expr;
+/// <summary>
+/// Derivative of Body with respect to X. Numeric at Point, or — when the point box was left
+/// empty — symbolic, differentiated algebraically into an expression in X.
+/// </summary>
+public sealed record DerivativeExpr(Expr? Point, Expr Body) : Expr;

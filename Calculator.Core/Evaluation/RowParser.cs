@@ -230,7 +230,9 @@ public static class RowParser
 
                 case DerivativeNode d:
                     _pos++;
-                    return new DerivativeExpr(Child(d.Point), Child(d.Body));
+                    // An empty point box means "differentiate", not "incomplete": d/dX with
+                    // nowhere to evaluate is the symbolic form.
+                    return new DerivativeExpr(d.Point.IsEmpty ? null : Child(d.Point), Child(d.Body));
 
                 case SymbolNode { Kind: SymbolKind.CloseParen }:
                     // "()" or "(+)" style holes are still being typed; anything else is a real error.

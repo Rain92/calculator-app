@@ -95,6 +95,9 @@ public sealed class Evaluator
 
     private Value Differentiate(DerivativeExpr derivative)
     {
+        // No point to sample at: this one is for the symbolic pass, and the live preview shows
+        // nothing for it — a half-typed point box must not flash a derivative on every keystroke.
+        if (derivative.Point is null) throw new IncompleteExpressionException("d/dx has no point");
         double point = Evaluate(derivative.Point).ToDouble();
         var saved = _variable;
         try

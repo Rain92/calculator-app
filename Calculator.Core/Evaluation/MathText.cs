@@ -44,6 +44,9 @@ public static class MathText
             {
                 char c = _s[_i];
                 if (char.IsWhiteSpace(c)) { _i++; continue; }
+                // The writer spells an empty box "▢"; reading it back leaves the box empty, which
+                // is what makes "deriv(▢,X^2)" round-trip as an indefinite derivative.
+                if (c == '▢') { _i++; continue; }
                 if (char.IsAsciiDigit(c)) { row.Add(SymbolNode.Digit(c)); _i++; continue; }
                 switch (c)
                 {
