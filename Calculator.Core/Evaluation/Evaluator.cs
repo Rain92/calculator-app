@@ -118,6 +118,10 @@ public sealed class Evaluator
 
     private Value Integrate(IntegralExpr integral)
     {
+        // No bounds: this one is for the symbolic pass. Preview shows nothing for it, so a
+        // half-typed bound box cannot flash an antiderivative on every keystroke.
+        if (integral.Lower is null || integral.Upper is null)
+            throw new IncompleteExpressionException("∫ has no bounds");
         double lower = Evaluate(integral.Lower).ToDouble();
         double upper = Evaluate(integral.Upper).ToDouble();
         var saved = _variable;

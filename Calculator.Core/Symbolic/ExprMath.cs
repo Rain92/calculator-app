@@ -13,6 +13,7 @@ internal static class ExprMath
 {
     public static readonly Expr Zero = new NumberExpr(BigRational.Zero);
     public static readonly Expr One = new NumberExpr(BigRational.One);
+    public static readonly Expr Variable = new VariableExpr();
 
     public static Expr Num(BigRational r) => new NumberExpr(r);
     public static Expr Num(int n) => new NumberExpr(new BigRational(n));
@@ -39,6 +40,64 @@ internal static class ExprMath
     public static bool IsZero(Expr e) => e is NumberExpr { Value.IsZero: true };
     public static bool IsOne(Expr e) => e is NumberExpr { Value.IsOne: true };
 
+    /// <summary>ln|u| — the antiderivative of 1/u, which needs the absolute value to be real.</summary>
+    public static Expr LnAbs(Expr u) => Fn(FunctionKind.Ln, Fn(FunctionKind.Abs, u));
+
+    /// <summary>
+    /// Replaces every occurrence of one subexpression with another. Records compare structurally,
+    /// so this is what lets a substitution swap u for X and then X back for u.
+    /// </summary>
+    public static Expr Replace(Expr e, Expr target, Expr replacement)
+    {
+        if (e == target) return replacement;
+        return e switch
+        {
+            UnaryExpr u => new UnaryExpr(u.Op, Replace(u.Operand, target, replacement)),
+            BinaryExpr b => new BinaryExpr(b.Op, Replace(b.Left, target, replacement), Replace(b.Right, target, replacement)),
+            FunctionExpr f => new FunctionExpr(f.Function, Replace(f.Argument, target, replacement)),
+            RootExpr r => new RootExpr(
+                r.Index is null ? null : Replace(r.Index, target, replacement),
+                Replace(r.Radicand, target, replacement)),
+            LogBaseExpr l => new LogBaseExpr(Replace(l.Base, target, replacement), Replace(l.Argument, target, replacement)),
+            _ => e,
+        };
+    }
+
+    /// <summary>Multiplies a list of factors; an empty list is 1.</summary>
+    public static Expr Product(IReadOnlyList<Expr> factors)
+    {
+        if (factors.Count == 0) return One;
+        Expr product = factors[0];
+        for (int i = 1; i < factors.Count; i++) product = Mul(product, factors[i]);
+        return product;
+    }
+
+    /// <summary>
+    /// Splits a product into its numerator and denominator factors, however it is nested. A
+    /// negation contributes a −1, so callers never have to special-case it.
+    /// </summary>
+    public static void FlattenProduct(Expr e, bool inverted, List<Expr> numerator, List<Expr> denominator)
+    {
+        switch (e)
+        {
+            case BinaryExpr { Op: BinaryOp.Multiply } m:
+                FlattenProduct(m.Left, inverted, numerator, denominator);
+                FlattenProduct(m.Right, inverted, numerator, denominator);
+                return;
+            case BinaryExpr { Op: BinaryOp.Divide } d:
+                FlattenProduct(d.Left, inverted, numerator, denominator);
+                FlattenProduct(d.Right, !inverted, numerator, denominator);
+                return;
+            case UnaryExpr { Op: UnaryOp.Negate } n:
+                numerator.Add(Num(-1));
+                FlattenProduct(n.Operand, inverted, numerator, denominator);
+                return;
+            default:
+                (inverted ? denominator : numerator).Add(e);
+                return;
+        }
+    }
+
     /// <summary>
     /// True when X occurs *free*. Σ, Π and ∫ bind X in their body, so only their bounds count,
     /// and a definite derivative binds it in its body but not in its point — which is exactly
@@ -54,7 +113,8 @@ internal static class ExprMath
         RootExpr r => (r.Index is not null && ContainsVariable(r.Index)) || ContainsVariable(r.Radicand),
         LogBaseExpr l => ContainsVariable(l.Base) || ContainsVariable(l.Argument),
         SumExpr s => ContainsVariable(s.Lower) || ContainsVariable(s.Upper),
-        IntegralExpr i => ContainsVariable(i.Lower) || ContainsVariable(i.Upper),
+        IntegralExpr i => (i.Lower is not null && ContainsVariable(i.Lower))
+                          || (i.Upper is not null && ContainsVariable(i.Upper)),
         DerivativeExpr d => d.Point is not null && ContainsVariable(d.Point),
         _ => false,
     };

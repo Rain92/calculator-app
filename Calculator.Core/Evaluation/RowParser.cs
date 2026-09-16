@@ -218,7 +218,11 @@ public static class RowParser
 
                 case IntegralNode integral:
                     _pos++;
-                    return new IntegralExpr(Child(integral.Lower), Child(integral.Upper), Child(integral.Integrand));
+                    // Both bounds empty means "antidifferentiate". One empty bound is just an
+                    // unfinished expression, and Child() reports it as one.
+                    return integral.Lower.IsEmpty && integral.Upper.IsEmpty
+                        ? new IntegralExpr(null, null, Child(integral.Integrand))
+                        : new IntegralExpr(Child(integral.Lower), Child(integral.Upper), Child(integral.Integrand));
 
                 case AbsNode abs:
                     _pos++;

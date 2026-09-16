@@ -51,7 +51,10 @@ internal sealed class Simplifier
             RootExpr r => new RootExpr(r.Index is null ? null : Simplify(r.Index), Simplify(r.Radicand)),
             LogBaseExpr l => new LogBaseExpr(Simplify(l.Base), Simplify(l.Argument)),
             SumExpr s => new SumExpr(s.IsProduct, Simplify(s.Lower), Simplify(s.Upper), Simplify(s.Body)),
-            IntegralExpr i => new IntegralExpr(Simplify(i.Lower), Simplify(i.Upper), Simplify(i.Integrand)),
+            IntegralExpr i => new IntegralExpr(
+                i.Lower is null ? null : Simplify(i.Lower),
+                i.Upper is null ? null : Simplify(i.Upper),
+                Simplify(i.Integrand)),
             DerivativeExpr d => new DerivativeExpr(d.Point is null ? null : Simplify(d.Point), Simplify(d.Body)),
             _ => e,
         };
@@ -272,7 +275,10 @@ internal sealed class Simplifier
         Expr result = denominator.Count == 0 && scale.Denominator.IsOne
             ? top
             : Div(top, Combine(scale.Denominator, denominator));
-        return negative ? Neg(result) : result;
+        if (!negative) return result;
+        // A negative *number* is one NumberExpr, not a negated one: leaving it as Neg(1) makes
+        // every "is this a plain number?" test downstream answer no for exactly the negative half.
+        return result is NumberExpr plain ? Num(-plain.Value) : Neg(result);
     }
 
     /// <summary>

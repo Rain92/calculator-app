@@ -178,8 +178,9 @@ public static class ExprRenderer
             case IntegralExpr i:
             {
                 var integral = new IntegralNode();
-                Render(i.Lower, integral.Lower, PrecedenceAdd);
-                Render(i.Upper, integral.Upper, PrecedenceAdd);
+                // An indefinite integral leaves its bound boxes empty, the way it was typed.
+                if (i.Lower is not null) Render(i.Lower, integral.Lower, PrecedenceAdd);
+                if (i.Upper is not null) Render(i.Upper, integral.Upper, PrecedenceAdd);
                 Render(i.Integrand, integral.Integrand, PrecedenceAdd);
                 row.Add(integral);
                 break;

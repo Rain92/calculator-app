@@ -27,8 +27,11 @@ public sealed record LogBaseExpr(Expr Base, Expr Argument) : Expr;
 /// <summary>The integration variable X; only defined while an integrand is being evaluated.</summary>
 public sealed record VariableExpr : Expr;
 
-/// <summary>∫ from Lower to Upper of Integrand dX, evaluated numerically.</summary>
-public sealed record IntegralExpr(Expr Lower, Expr Upper, Expr Integrand) : Expr;
+/// <summary>
+/// ∫ of Integrand dX: definite from Lower to Upper and evaluated numerically, or — when both
+/// bound boxes were left empty — the indefinite integral, found symbolically.
+/// </summary>
+public sealed record IntegralExpr(Expr? Lower, Expr? Upper, Expr Integrand) : Expr;
 
 /// <summary>Σ (or Π when IsProduct) of Body for integer X from Lower to Upper; exact when the terms are.</summary>
 public sealed record SumExpr(bool IsProduct, Expr Lower, Expr Upper, Expr Body) : Expr;
