@@ -531,9 +531,9 @@ public sealed partial class CalculatorSession
     public TimeSpan PreviewTimeLimit { get; set; } = TimeSpan.FromMilliseconds(250);
 
     /// <summary>Everything the value of the preview depends on.</summary>
-    private sealed record PreviewKey(string Expression, bool UseRadians, Exact? ExactAnswer, double Answer);
+    private sealed record PreviewKey(string Expression, bool UseRadians, Exact? ExactAnswer, Real Answer);
 
-    private PreviewKey CurrentPreviewKey => new(RowCodec.Encode(Editor.Root), UseRadians, Answer.Exact, Answer.ToDouble());
+    private PreviewKey CurrentPreviewKey => new(RowCodec.Encode(Editor.Root), UseRadians, Answer.Exact, Answer.ToReal());
 
     private PreviewKey? _previewKey;
     private Value? _preview;

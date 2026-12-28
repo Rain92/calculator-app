@@ -168,8 +168,8 @@ public static class ExactFunctions
         if (v.Sign <= 0) throw new MathErrorException("Logarithm of a non-positive number");
         if (v.IsOne) { result = Value.Zero; return true; }
 
-        double estimate = Math.Log(v.ToDouble()) / Math.Log(b.ToDouble());
-        if (double.IsNaN(estimate) || double.IsInfinity(estimate) || Math.Abs(estimate) > 60) return false;
+        double estimate = (double)(Real.Log(v.ToReal()) / Real.Log(b.ToReal()));
+        if (!double.IsFinite(estimate) || Math.Abs(estimate) > 60) return false;   // b so close to 1 that it rounds to it
         for (int q = 1; q <= 24; q++)
         {
             double pd = Math.Round(estimate * q);

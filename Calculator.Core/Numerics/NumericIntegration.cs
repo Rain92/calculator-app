@@ -1,7 +1,7 @@
 namespace Calculator.Core.Numerics;
 
 /// <summary>
-/// Adaptive Gauss–Kronrod (7/15) quadrature. Bounds must be finite; the interval with the largest
+/// Adaptive Gauss–Kronrod (7/15) quadrature, in double arithmetic. Bounds must be finite; the interval with the largest
 /// error estimate is bisected until the total error is negligible or the interval budget is spent.
 /// <para>
 /// The interval is seeded with a uniform subdivision rather than one segment, and no result is
@@ -67,13 +67,15 @@ public static class NumericIntegration
     private const int PatientIntervals = 100;
     private const double WideInterval = 100;
     private const double Surprise = 10;        // growth of ∫|f| on bisection that puts the neighbours in doubt
-    private const double Epsilon = 2.220446049250313e-16;
+    internal const double Epsilon = 2.220446049250313e-16;   // double.Epsilon is the subnormal minimum, not this
 
-    public static double Integrate(Func<double, double> f, double a, double b)
+    /// <param name="uncertainty">How far the result may be off. An estimate on the safe side: mostly it is much better.</param>
+    public static double Integrate(Func<double, double> f, double a, double b, out double uncertainty)
     {
+        uncertainty = 0;
         if (!double.IsFinite(a) || !double.IsFinite(b)) throw new MathErrorException("Integration bounds must be finite");
         if (a == b) return 0;
-        if (a > b) return -Integrate(f, b, a);
+        if (a > b) return -Integrate(f, b, a, out uncertainty);
 
         // Shared boundaries are computed once so neighbouring segments meet exactly.
         var bounds = SeedBounds(a, b);
@@ -85,7 +87,7 @@ public static class NumericIntegration
         bool bisected = false;
         while (true)
         {
-            double total = 0, error = 0, absolute = 0;
+            double total = 0, error = 0, absolute = 0, blurred = 0;
             int worst = 0;
             for (int i = 0; i < intervals.Count; i++)
             {
@@ -93,8 +95,10 @@ public static class NumericIntegration
                 error += intervals[i].Error;
                 absolute += intervals[i].Absolute;
                 if (intervals[i].Error > intervals[worst].Error) worst = i;
+                if (IsBlurred(intervals[i])) blurred += intervals[i].Absolute;
             }
             if (!double.IsFinite(total)) throw new MathErrorException("Integral is undefined");
+            uncertainty = error + blurred;
 
             double scale = Math.Max(1, Math.Abs(total));
             // The first tolerance is absolute for a result below 1, and says nothing about the
@@ -136,6 +140,15 @@ public static class NumericIntegration
         }
     }
 
+    /// <summary>
+    /// True for a segment so narrow that its abscissae are hardly distinct any more. It takes a
+    /// singularity to get there, and one that is not at 0, where doubles are as dense as one likes:
+    /// 1/√|X−3| can be followed to within 10⁻¹⁵ of the 3, and what lies closer is missing without the
+    /// two rules noticing. It is about as much as the last segments hold.
+    /// </summary>
+    private static bool IsBlurred(Segment s)
+        => s.Right - s.Left <= 8 * Epsilon * Math.Max(Math.Abs(s.Left), Math.Abs(s.Right));
+
     /// <summary>The boundaries of the first segments, in order, <paramref name="a"/> and <paramref name="b"/> included.</summary>
     private static List<double> SeedBounds(double a, double b)
     {
@@ -167,7 +180,9 @@ public static class NumericIntegration
     {
         if (Math.Abs(total) > 1e-3 * absolute) return total;
         double roundOff = 16 * Epsilon * absolute * (1 + Math.Max(Math.Abs(a), Math.Abs(b)) / (b - a));
-        return NumericDifferentiation.RoundToKnownDigits(total, Math.Max(roundOff, error));
+        double grid = Math.Max(Math.Abs(total) * 1e-10, Math.Max(roundOff, error));
+        double decade = Math.Pow(10, Math.Ceiling(Math.Log10(grid)));
+        return grid > 0 && double.IsFinite(grid) ? Math.Round(total / decade) * decade : total;
     }
 
     /// <param name="Absolute">∫|f| over the segment: the scale its error has to be judged by.</param>

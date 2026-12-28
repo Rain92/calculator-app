@@ -7,7 +7,7 @@ using Calculator.Core.Symbolic;
 namespace Calculator.Core.Evaluation;
 
 /// <summary>Turns an <see cref="Expr"/> into a <see cref="Value"/>, exact where possible.</summary>
-public sealed class Evaluator
+public sealed partial class Evaluator
 {
     /// <param name="timeLimit">
     /// How long the evaluation may take before it is abandoned with a <see cref="WorkLimitException"/>;
@@ -66,7 +66,7 @@ public sealed class Evaluator
         _ => throw new ArgumentOutOfRangeException(nameof(expr)),
     };
 
-    // Beyond this many terms a sum switches to double arithmetic (exact rationals would grow huge
+    // Beyond this many terms a sum switches to decimal arithmetic (exact rationals would grow huge
     // denominators).
     private const int ExactSumTerms = 2000;
 
@@ -91,14 +91,14 @@ public sealed class Evaluator
     // The work budget counts iterations, and an iteration can cost anything: adding two fractions
     // with 3000-bit denominators takes 50 times as long as adding 1/2 and 1/3. So exact operations
     // draw on a budget in units of roughly a microsecond, and once it is spent the evaluation goes
-    // on in double arithmetic, which costs next to nothing.
+    // on in decimal arithmetic, where every operation costs the same fraction of that.
     private const int MaxExactWork = 400_000;
 
     private int _exactWork = MaxExactWork;
 
     /// <summary>
     /// Makes sure an operation on these operands can be afforded: pays for it while the budget
-    /// lasts, and otherwise turns the operands into doubles.
+    /// lasts, and otherwise turns the operands into decimals.
     /// </summary>
     private void Afford(ref Value a, ref Value b, int cost)
     {
@@ -108,19 +108,11 @@ public sealed class Evaluator
             _exactWork -= cost;
             return;
         }
-        if (FitsDouble(a) && FitsDouble(b))
-        {
-            a = Value.FromDouble(a.ToDouble());
-            b = Value.FromDouble(b.ToDouble());
-            return;
-        }
-        ChargeWork(cost);   // out of a double's range: exact or nothing
+        a = a.Approximate();
+        b = b.Approximate();
     }
 
-    private static bool FitsDouble(Value v)
-        => v.ToDouble() is var approximation && double.IsFinite(approximation) && (approximation != 0 || v.IsZero);
-
-    /// <summary>What an exact sum, product or quotient costs; nothing when one operand is a double already.</summary>
+    /// <summary>What an exact sum, product or quotient costs; nothing when one operand is a decimal already.</summary>
     private static int ArithmeticCost(Value a, Value b)
     {
         if (a.Exact is not { } x || b.Exact is not { } y) return 0;
@@ -135,6 +127,17 @@ public sealed class Evaluator
         double resultBits = Math.Min(Exact.MaxRationalBits, Bits(x.AsRational.Value) * Math.Abs(exponent.ToDouble()));
         return 1 + (int)(resultBits / 512);
     }
+
+    // Decimals in turn take some 0.7 µs per operation, 50 times as long as doubles. That is nothing for a
+    // calculation, but not for 200,000 terms of a long formula: past this many operations in Σ and Π
+    // the remaining terms are worked out in doubles.
+    private const int MaxDecimalWork = 1_000_000;
+
+    private int _decimalWork = MaxDecimalWork;
+
+    /// <summary>The number of operations it takes to evaluate a prepared body once.</summary>
+    private static int Operations(Expr body)
+        => body is KnownExpr or IntegralExpr or SumExpr or DerivativeExpr ? 1 : 1 + ExprMath.Children(body).Sum(Operations);
 
     private static long Bits(BigRational r) => BigInteger.Abs(r.Numerator).GetBitLength() + r.Denominator.GetBitLength();
 
@@ -151,7 +154,10 @@ public sealed class Evaluator
     // ----- loops -----
 
     /// <summary>A part of a loop body whose value is the same in every iteration.</summary>
-    private sealed record KnownExpr(Value Value) : Expr;
+    private sealed record KnownExpr(Value Value) : Expr
+    {
+        public double Approximation { get; } = Value.ToDouble();
+    }
 
     /// <summary>
     /// Evaluates everything in a loop body that does not depend on X, once, before the loop starts.
@@ -186,7 +192,7 @@ public sealed class Evaluator
 
     // An exact root has to factor its radicand, which costs far more than the one unit a loop
     // iteration is charged: ΣΣ√(X+10¹²) stayed inside MaxWorkUnits and still ran for 12 seconds.
-    // Roots therefore draw on a budget of their own, and once it is spent they are taken in double
+    // Roots therefore draw on a budget of their own, and once it is spent they are taken in decimal
     // arithmetic — the same step down from exact every other operation makes when it has to.
     private const int MaxExactRootWork = 10_000;
 
@@ -203,10 +209,7 @@ public sealed class Evaluator
             _exactRootWork -= cost;
             return radicand;
         }
-        double approximation = radicand.ToDouble();
-        if (double.IsFinite(approximation) && approximation != 0) return Value.FromDouble(approximation);
-        for (; cost > 0; cost--) ChargeWork();       // out of a double's range: exact or nothing
-        return radicand;
+        return radicand.Approximate();
     }
 
     private Value Sum(SumExpr sum)
@@ -223,11 +226,14 @@ public sealed class Evaluator
             var acc = sum.IsProduct ? Value.One : Value.Zero;
             var body = terms.Sign > 0 ? Prepare(sum.Body) : sum.Body;
             bool outOfRange = false;
+            int operations = Operations(body);
             for (var k = from; k <= to; k++)
             {
                 ChargeWork();
-                _variable = exact ? Value.FromRational(new BigRational(k)) : Value.FromDouble((double)k);
-                var term = Term(body, ref outOfRange);
+                bool affordable = _decimalWork >= operations;
+                if (affordable) _decimalWork -= operations;
+                _variable = exact ? Value.FromRational(new BigRational(k)) : Value.FromReal(RealMath.FromInteger(k));
+                var term = Term(body, affordable ? null : (double)k, ref outOfRange);
                 Afford(ref acc, ref term, ArithmeticCost(acc, term));
                 acc = sum.IsProduct ? acc * term : acc + term;
             }
@@ -241,16 +247,17 @@ public sealed class Evaluator
 
     /// <summary>
     /// One term of a Σ or Π. The parts of a term can leave the range of every number type while the
-    /// term itself is perfectly ordinary, or negligible: 2ˣ/3ˣ, or 1/X!, for an X in the thousands.
+    /// term itself is perfectly ordinary, or negligible: 2ˣ/3ˣ, or 1/X!, for an X in the ten thousands.
     /// From the first such term on, the terms are worked out through logarithms.
     /// </summary>
-    private Value Term(Expr body, ref bool outOfRange)
+    /// <param name="quick">The value of X when doubles have to do.</param>
+    private Value Term(Expr body, double? quick, ref bool outOfRange)
     {
         if (!outOfRange)
         {
             try
             {
-                return Evaluate(body);
+                return quick is { } x ? Value.FromReal((Real)Sample(body, x)) : Evaluate(body);
             }
             catch (MathErrorException) when (body is BinaryExpr or UnaryExpr)
             {
@@ -265,11 +272,11 @@ public sealed class Evaluator
     private Value ThroughLogarithms(Expr body)
     {
         var (sign, log) = SignAndLog(body);
-        return sign == 0 ? Value.Zero : Value.FromDouble(sign * Math.Exp(log));
+        return sign == 0 ? Value.Zero : Value.FromReal(sign * Real.Exp(log));
     }
 
     /// <summary>Sign and ln|value| of an expression, without ever forming the value of a product, quotient, power or factorial.</summary>
-    private (int Sign, double Log) SignAndLog(Expr e)
+    private (int Sign, Real Log) SignAndLog(Expr e)
     {
         switch (e)
         {
@@ -285,7 +292,7 @@ public sealed class Evaluator
             case BinaryExpr { Op: BinaryOp.Multiply } m:
             {
                 var (a, b) = (SignAndLog(m.Left), SignAndLog(m.Right));
-                return a.Sign * b.Sign == 0 ? (0, double.NegativeInfinity) : (a.Sign * b.Sign, a.Log + b.Log);
+                return a.Sign * b.Sign == 0 ? (0, Real.NegativeInfinity) : (a.Sign * b.Sign, a.Log + b.Log);
             }
 
             case BinaryExpr { Op: BinaryOp.Divide } d:
@@ -301,17 +308,17 @@ public sealed class Evaluator
                 if (s.Op == BinaryOp.Subtract) b.Sign = -b.Sign;
                 if (a.Sign == 0) return b;
                 if (b.Sign == 0) return a;
-                double larger = Math.Max(a.Log, b.Log);
-                double scaled = a.Sign * Math.Exp(a.Log - larger) + b.Sign * Math.Exp(b.Log - larger);
-                return scaled == 0 ? (0, double.NegativeInfinity) : (Math.Sign(scaled), larger + Math.Log(Math.Abs(scaled)));
+                var larger = Real.Max(a.Log, b.Log);
+                var scaled = a.Sign * Real.Exp(a.Log - larger) + b.Sign * Real.Exp(b.Log - larger);
+                return scaled == Real.Zero ? (0, Real.NegativeInfinity) : (Real.Sign(scaled), larger + Real.Log(Real.Abs(scaled)));
             }
 
             case BinaryExpr { Op: BinaryOp.Power } p:
             {
                 var (sign, log) = SignAndLog(p.Left);
                 var exponent = Evaluate(p.Right);
-                if (sign > 0) return (1, log * exponent.ToDouble());
-                if (sign < 0 && exponent.TryGetInteger(out var n)) return (n.IsEven ? 1 : -1, log * exponent.ToDouble());
+                if (sign > 0) return (1, log * exponent.ToReal());
+                if (sign < 0 && exponent.TryGetInteger(out var n)) return (n.IsEven ? 1 : -1, log * exponent.ToReal());
                 break;
             }
         }
@@ -323,23 +330,40 @@ public sealed class Evaluator
         // No point to sample at: this one is for the symbolic pass, and the live preview shows
         // nothing for it — a half-typed point box must not flash a derivative on every keystroke.
         if (derivative.Point is null) throw new IncompleteExpressionException("d/dx has no point");
-        double point = Evaluate(derivative.Point).ToDouble();
+        var point = Evaluate(derivative.Point).ToReal();
         var saved = _variable;
         try
         {
             var body = Prepare(derivative.Body);
-            double result = NumericDifferentiation.Derivative(x =>
+            int cost = 1 + Operations(body) / 8;   // no doubles here to fall back on
+            return Value.FromReal(NumericDifferentiation.Derivative(x =>
             {
-                ChargeWork();
-                _variable = Value.FromDouble(x);
-                return Evaluate(body).ToDouble();
-            }, point);
-            return Value.FromDouble(result);
+                ChargeWork(cost);
+                _variable = Value.FromReal(x);
+                return Evaluate(body).ToReal();
+            }, point, Precision(body)));
         }
         finally
         {
             _variable = saved;
         }
+    }
+
+    /// <summary>
+    /// To what fraction of itself the value of a body that depends on X is known: an integral in it is
+    /// only as good as the doubles it was calculated with, and a derivative as what has been left of it.
+    /// </summary>
+    private static double Precision(Expr body)
+    {
+        double worst = body switch
+        {
+            KnownExpr => 0,
+            IntegralExpr => NumericIntegration.Epsilon,
+            DerivativeExpr d => NumericDifferentiation.ResultPrecision(Precision(d.Body)),
+            _ => NumericDifferentiation.DecimalPrecision,
+        };
+        foreach (var child in ExprMath.Children(body)) worst = Math.Max(worst, Precision(child));
+        return worst;
     }
 
     private Value Integrate(IntegralExpr integral)
@@ -357,10 +381,10 @@ public sealed class Evaluator
             double result = NumericIntegration.Integrate(x =>
             {
                 ChargeWork();
-                _variable = Value.FromDouble(x);
-                return Evaluate(integrand).ToDouble();
-            }, lower, upper);
-            return Value.FromDouble(result);
+                return Sample(integrand, x);
+            }, lower, upper, out double error);
+            // The integral inside a d/dx or another ∫ is one sample of many: rounded, it would be noisier.
+            return saved is null ? Value.FromMeasured(result, error) : Value.FromReal((Real)result);
         }
         finally
         {

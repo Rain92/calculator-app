@@ -31,17 +31,16 @@ public static class ValueFormatter
     }
 
     /// <summary>
-    /// Decimal form of a value. An exact rational is formatted from the rational itself, so a
-    /// 14-digit integer keeps all of its digits and 200! still gets a mantissa and an exponent
-    /// instead of the "Math ERROR" its (infinite) double approximation would produce.
+    /// Decimal form of a value. An exact rational is formatted from the rational itself, so that no
+    /// digit of an integer is lost.
     /// </summary>
     public static MathRow DecimalRow(Value value)
         => TextToRow(value.Exact?.AsRational is { } rational
             ? NumberFormat.FormatExact(rational)
-            : NumberFormat.FormatDecimal(value.ToDouble()));
+            : NumberFormat.FormatDecimal(value.ToReal()));
 
     /// <summary>Decimal form: digits, and "×10ⁿ" for E notation (2.43×10¹⁸ instead of 2.43E+18).</summary>
-    public static MathRow DecimalRow(double value) => TextToRow(NumberFormat.FormatDecimal(value));
+    public static MathRow DecimalRow(Real value) => TextToRow(NumberFormat.FormatDecimal(value));
 
     private static MathRow TextToRow(string text)
     {

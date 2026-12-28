@@ -373,7 +373,7 @@ public class SumAndDerivativeTests
         => Assert.InRange(Eval(text) / expected, 1 - 1e-12, 1 + 1e-12);
 
     [Theory]
-    [InlineData("sum(1,3000,2^X)")]                            // the terms themselves are too large
+    [InlineData("sum(1,30000,2^X)")]                           // the terms themselves are too large
     [InlineData("sum(-5,3000,frac(1,X))")]                     // 1/0 is undefined, not out of range
     [InlineData("sum(1,3000,sqrt(-X))")]
     public void ASumThatIsUndefinedStillIs(string text) => Assert.Throws<MathErrorException>(() => Eval(text));

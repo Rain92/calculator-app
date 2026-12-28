@@ -4,21 +4,31 @@ namespace Calculator.Core.Numerics;
 
 /// <summary>
 /// The result of evaluating (part of) an expression: either an <see cref="Exact"/> symbolic
-/// number or a plain double approximation. Every operation stays exact as long as the
-/// mathematics allows and silently degrades to a double otherwise, so "√2 × √2" is exactly 2
+/// number or a decimal approximation of 34 digits. Every operation stays exact as long as the
+/// mathematics allows and silently degrades to a decimal otherwise, so "√2 × √2" is exactly 2
 /// while "sin(1)" is a decimal.
+/// <para>
+/// A decimal that is an integer, or zero, to within its own rounding error becomes that integer:
+/// sin(2)²+cos(2)² is 1, not 0.999…9, and taking 1 from it leaves 0, not 10⁻³⁴.
+/// </para>
 /// </summary>
 public readonly struct Value
 {
+    // Before the values below, whose construction makes use of them.
+    private static readonly Real Half = (Real)0.5m;
+    private static readonly Real LargestSettled = Real.ScaleB(1, 15);   // beyond, the noise itself nears whole units
+    private static readonly Real IntegerTolerance = Real.ScaleB(1, -9);
+    private static readonly Real LargestInteger = Real.ScaleB(1, 18);
+
     public static readonly Value Zero = FromExact(Exact.Zero);
     public static readonly Value One = FromExact(Exact.One);
     public static readonly Value Pi = FromExact(Exact.Pi);
-    public static readonly Value E = FromDouble(Math.E);
+    public static readonly Value E = FromReal(Real.E);
 
     private readonly Exact? _exact;
-    private readonly double _approx;
+    private readonly Real _approx;
 
-    private Value(Exact? exact, double approx)
+    private Value(Exact? exact, Real approx)
     {
         _exact = exact;
         _approx = approx;
@@ -26,18 +36,34 @@ public readonly struct Value
 
     public Exact? Exact => _exact;
     public bool IsExact => _exact is not null;
-    public bool IsZero => _exact?.IsZero ?? _approx == 0;
-    public double ToDouble() => _exact?.ToDouble() ?? _approx;
+    public bool IsZero => _exact?.IsZero ?? _approx == Real.Zero;
+    public Real ToReal() => _exact?.ToReal() ?? _approx;
 
-    public static Value FromDouble(double d)
+    /// <summary>The nearest double; ±∞ or 0 for a value outside its range, which is much smaller than that of a value.</summary>
+    public double ToDouble() => (double)ToReal();
+
+    public static Value FromReal(Real r)
     {
-        if (double.IsNaN(d) || double.IsInfinity(d)) throw new MathErrorException("Result is undefined");
-        return new Value(null, d);
+        if (!Real.IsFinite(r)) throw new MathErrorException("Result is undefined");
+        var size = Real.Abs(r);
+        if (size > Half && size < LargestSettled)
+        {
+            var integer = Real.Round(r);
+            if (RealMath.IsNoise(r - integer, size)) r = integer;
+        }
+        else if (size == Real.Zero) r = Real.Zero;   // not −0, nor one of the many zeros with an exponent
+        return new Value(null, r);
     }
 
-    public static Value FromExact(Exact e) => e.IsWithinBounds ? new Value(e, 0) : FromDouble(e.ToDouble());
+    /// <summary>The result of a method that works in doubles, such as a numeric integral.</summary>
+    public static Value FromMeasured(double d, double error) => FromReal(RealMath.FromMeasured(d, error));
+
+    public static Value FromExact(Exact e) => e.IsWithinBounds ? new Value(e, Real.Zero) : FromReal(e.ToReal());
     public static Value FromRational(BigRational r) => FromExact(Numerics.Exact.FromRational(r));
     public static Value FromInteger(long n) => FromRational(n);
+
+    /// <summary>The same value as a decimal, whatever it was before.</summary>
+    public Value Approximate() => IsExact ? FromReal(ToReal()) : this;
 
     /// <summary>The value as an integer when it is exactly (or within 1e-9 of) one.</summary>
     public bool TryGetInteger(out BigInteger result)
@@ -52,37 +78,42 @@ public readonly struct Value
             result = default;
             return false;
         }
-        double rounded = Math.Round(_approx);
-        if (Math.Abs(_approx - rounded) < 1e-9 && Math.Abs(_approx) < 1e18)
+        var rounded = Real.Round(_approx);
+        if (Real.Abs(_approx - rounded) < IntegerTolerance && Real.Abs(_approx) < LargestInteger)
         {
-            result = new BigInteger(rounded);
+            result = (BigInteger)(Int128)rounded;
             return true;
         }
         result = default;
         return false;
     }
 
-    private static Value Fallback(Exact? exact, Func<double> approx) => exact is not null ? FromExact(exact) : FromDouble(approx());
 
     // ----- arithmetic -----
 
     public static Value operator +(Value a, Value b)
-        => a.IsExact && b.IsExact ? FromExact(a._exact! + b._exact!) : FromDouble(a.ToDouble() + b.ToDouble());
+        => a.IsExact && b.IsExact ? FromExact(a._exact! + b._exact!) : Add(a.ToReal(), b.ToReal());
 
     public static Value operator -(Value a, Value b)
-        => a.IsExact && b.IsExact ? FromExact(a._exact! - b._exact!) : FromDouble(a.ToDouble() - b.ToDouble());
+        => a.IsExact && b.IsExact ? FromExact(a._exact! - b._exact!) : Add(a.ToReal(), -b.ToReal());
 
-    public static Value operator -(Value a) => a.IsExact ? FromExact(-a._exact!) : FromDouble(-a._approx);
+    /// <summary>a + b, or 0 when what is left of them is no more than their own rounding error.</summary>
+    private static Value Add(Real a, Real b)
+    {
+        var sum = a + b;
+        return FromReal(RealMath.IsNoise(sum, Real.MaxMagnitude(a, b)) ? Real.Zero : sum);
+    }
+
+    public static Value operator -(Value a) => a.IsExact ? FromExact(-a._exact!) : FromReal(-a._approx);
 
     public static Value operator *(Value a, Value b)
-        => a.IsExact && b.IsExact ? FromExact(a._exact! * b._exact!) : FromDouble(a.ToDouble() * b.ToDouble());
+        => a.IsExact && b.IsExact ? FromExact(a._exact! * b._exact!) : FromReal(a.ToReal() * b.ToReal());
 
     public static Value operator /(Value a, Value b)
     {
         if (b.IsZero) throw new MathErrorException("Division by zero");
-        if (a.IsExact && b.IsExact)
-            return Fallback(Numerics.Exact.TryDivide(a._exact!, b._exact!), () => a.ToDouble() / b.ToDouble());
-        return FromDouble(a.ToDouble() / b.ToDouble());
+        if (a.IsExact && b.IsExact && Numerics.Exact.TryDivide(a._exact!, b._exact!) is { } quotient) return FromExact(quotient);
+        return FromReal(a.ToReal() / b.ToReal());
     }
 
     // Past this an exact result is impossible anyway, and TryPowInt's repeated squaring abandons
@@ -120,30 +151,27 @@ public readonly struct Value
                 }
             }
         }
-        // Math.Pow is NaN for every negative base with a fractional exponent, but a^(p/q) with an
+        // Pow is NaN for every negative base with a fractional exponent, but a^(p/q) with an
         // odd q is a perfectly real number: (−2)^(2/3) is +∛4, not "Math ERROR".
         if (IsNegative(@base) && exponent._exact?.AsRational is { } rational && !rational.Denominator.IsEven)
         {
-            double magnitude = PositivePower(-@base, exponent.ToDouble());
-            return FromDouble(rational.Numerator.IsEven ? magnitude : -magnitude);
+            var magnitude = PositivePower(-@base, exponent.ToReal());
+            return FromReal(rational.Numerator.IsEven ? magnitude : -magnitude);
         }
-        return FromDouble(PositivePower(@base, exponent.ToDouble()));
+        return FromReal(PositivePower(@base, exponent.ToReal()));
     }
 
     /// <summary>
-    /// base^exponent in double arithmetic. It goes through the logarithm of the exact base in the
-    /// two cases where the base itself does not survive the conversion to a double: 200! overflows,
-    /// although its cube root is an ordinary number, and 1+10⁻⁹ is off by 10⁻¹⁶, which the exponent
-    /// 10⁹ multiplies into the seventh digit of ℯ.
+    /// base^exponent for a positive base. Next to 1 it goes through the logarithm of the exact base:
+    /// 34 digits of 1+10⁻²⁵/3 leave 9 of the part that matters, which the exponent 10²⁵ brings to the
+    /// front.
     /// </summary>
-    private static double PositivePower(Value @base, double exponent)
-    {
-        bool logarithmic = OutsideDoubleRange(@base, out _)
-                           || (Math.Abs(exponent) > 1000 && IsNearOne(@base, out _));
-        return logarithmic ? Math.Exp(exponent * NaturalLog(@base)) : Math.Pow(@base.ToDouble(), exponent);
-    }
+    private static Real PositivePower(Value @base, Real exponent)
+        => Real.Abs(exponent) > 1000 && IsNearOne(@base, out _)
+            ? Real.Exp(exponent * NaturalLog(@base))
+            : Real.Pow(@base.ToReal(), exponent);
 
-    private static bool IsNegative(Value v) => v._exact is { } e ? e.Sign < 0 : v._approx < 0;
+    private static bool IsNegative(Value v) => v._exact is { } e ? e.Sign < 0 : v._approx < Real.Zero;
 
     /// <summary>Principal n-th root (n ≥ 1). Odd n accepts negative radicands.</summary>
     public static Value NthRoot(Value index, Value radicand)
@@ -161,7 +189,7 @@ public readonly struct Value
                 var root = TryExactRoot(radicand._exact!, n);
                 if (root is not null) return FromExact(root);
             }
-            return FromDouble(PositivePower(radicand, 1.0 / n));
+            return FromReal(Real.RootN(radicand.ToReal(), n));
         }
         return Power(radicand, One / index);
     }
@@ -183,7 +211,7 @@ public readonly struct Value
     public static Value Abs(Value a)
     {
         if (a.IsExact) return a._exact!.Sign < 0 ? -a : a;
-        return FromDouble(Math.Abs(a._approx));
+        return FromReal(Real.Abs(a._approx));
     }
 
     // ----- combinatorics -----
@@ -200,20 +228,14 @@ public readonly struct Value
         return (int)n;
     }
 
-    /// <summary>Abandons a growing integer product once it leaves the exactly representable range.</summary>
-    private static void RequireInBounds(BigInteger running, string what)
-    {
-        if (running.GetBitLength() > Numerics.Exact.MaxRationalBits)
-            throw new MathErrorException($"{what} result is too large");
-    }
-
-    // These three are integer-in, integer-out and run entirely in BigInteger: the only limit is
-    // how large a result can still be kept exact, so 200! (375 digits) and 200 nCr 100 both work.
+    // These three are integer-in, integer-out and run in BigInteger as long as the result can be kept
+    // exact, so 200! (375 digits) and 200 nCr 100 both work. Beyond that they go on as decimals.
     public static Value Factorial(Value a)
     {
         int n = RequireCount(a, "Factorial");
-        if (n >= Factorials.Length) throw new MathErrorException("Factorial result is too large");
-        return FromExact(Numerics.Exact.FromInteger(Factorials[n]));
+        if (n < Factorials.Length) return FromExact(Numerics.Exact.FromInteger(Factorials[n]));
+        if (n >= DecimalFactorials.Value.Length) throw new MathErrorException("Factorial result is too large");
+        return FromReal(DecimalFactorials.Value[n]);
     }
 
     /// <summary>Every factorial that can be kept exact (some 400), so X! inside a Σ is a lookup.</summary>
@@ -231,28 +253,66 @@ public readonly struct Value
         return table.ToArray();
     }
 
-    /// <summary>ln(n!), also for an n whose factorial is far beyond anything representable.</summary>
-    internal static double LogFactorial(BigInteger n)
+    /// <summary>All factorials that are not out of range (some 2,000) as decimals.</summary>
+    private static readonly Lazy<Real[]> DecimalFactorials = new(() =>
     {
-        if (n < Factorials.Length) return BigInteger.Log(Factorials[(int)n]);
-        double x = (double)n;   // Stirling's series; from n = 400 on the next term is below 10⁻¹⁵
-        return x * Math.Log(x) - x + 0.5 * Math.Log(2 * Math.PI * x) + 1 / (12 * x) - 1 / (360 * x * x * x);
+        // Carried on with 50 digits, so that not one of the 34 is lost on the way.
+        const int kept = 50;
+        var table = new List<Real>();
+        var mantissa = BigInteger.One;
+        int exponent = 0;
+        for (int n = 1; ; n++)
+        {
+            var factorial = RealMath.FromScaled(mantissa, -exponent);
+            if (!Real.IsFinite(factorial)) return table.ToArray();
+            table.Add(factorial);
+            mantissa *= n;
+            int excess = IntegerMath.DigitCount(mantissa) - kept;
+            if (excess <= 0) continue;
+            mantissa /= BigInteger.Pow(10, excess);
+            exponent += excess;
+        }
+    });
+
+    /// <summary>ln(n!), also for an n whose factorial is far beyond anything representable.</summary>
+    internal static Real LogFactorial(BigInteger n)
+    {
+        if (n < Factorials.Length) return Real.Log(DecimalFactorials.Value[(int)n]);
+        var x = RealMath.FromInteger(n);   // Stirling's series; from n = 400 on the next term is below 10⁻³⁵
+        Real sum = (x + Half) * Real.Log(x) - x + Real.Log(2 * Real.Pi) / 2, power = x;
+        foreach (var (numerator, denominator) in StirlingTerms)
+        {
+            sum += (Real)numerator / (denominator * power);
+            power *= x * x;
+        }
+        return sum;
     }
 
+    private static readonly (int Numerator, int Denominator)[] StirlingTerms =
+        { (1, 12), (-1, 360), (1, 1260), (-1, 1680), (1, 1188), (-691, 360360) };
+
     /// <summary>
-    /// nPr or nCr in double arithmetic, for a caller that needs very many of them; null when the
-    /// result is too large for a double or the arguments are not valid counts.
+    /// nPr or nCr as a decimal, for results too large to be exact and for a caller that needs very
+    /// many of them; null when the result is out of range or the arguments are not valid counts.
     /// </summary>
     internal static Value? ApproximateArrangements(Value n, Value r, bool ordered)
     {
         if (!n.TryGetInteger(out var nBig) || !r.TryGetInteger(out var rBig)) return null;
         if (rBig.Sign < 0 || rBig > nBig || nBig > MaxCombinatoricInput) return null;
         int ni = (int)nBig, ri = (int)rBig;
-        if (!ordered) ri = Math.Min(ri, ni - ri);
-        double result = 1;
-        for (int i = 1; i <= ri && double.IsFinite(result); i++)
-            result = ordered ? result * (ni - ri + i) : result * (ni - ri + i) / i;
-        return double.IsFinite(result) ? FromDouble(result) : null;
+        var table = DecimalFactorials.Value;
+        Real result;
+        if (ni < table.Length)
+        {
+            result = table[ni] / table[ni - ri];
+            if (!ordered) result /= table[ri];
+        }
+        else
+        {
+            var log = LogFactorial(ni) - LogFactorial(ni - ri);
+            result = Real.Exp(ordered ? log : log - LogFactorial(ri));
+        }
+        return Real.IsFinite(result) ? FromReal(result) : null;
     }
 
     public static Value Permutation(Value n, Value r)
@@ -263,7 +323,7 @@ public readonly struct Value
         for (int i = ni - ri + 1; i <= ni; i++)
         {
             result *= i;
-            RequireInBounds(result, "nPr");
+            if (!FitsExact(result)) return ApproximateArrangements(n, r, ordered: true) ?? throw new MathErrorException("nPr result is too large");
         }
         return FromExact(Numerics.Exact.FromInteger(result));
     }
@@ -277,10 +337,12 @@ public readonly struct Value
         for (int i = 1; i <= ri; i++)
         {
             result = result * (ni - ri + i) / i;
-            RequireInBounds(result, "nCr");
+            if (!FitsExact(result)) return ApproximateArrangements(n, r, ordered: false) ?? throw new MathErrorException("nCr result is too large");
         }
         return FromExact(Numerics.Exact.FromInteger(result));
     }
+
+    private static bool FitsExact(BigInteger running) => running.GetBitLength() <= Numerics.Exact.MaxRationalBits;
 
     // ----- transcendental functions -----
 
@@ -289,148 +351,139 @@ public readonly struct Value
     // (1 − cos(0.001) came out wrong from its 8th digit). Exactly representable angles are already
     // handled by ExactFunctions, which is what makes sin(π) exactly 0.
     public static Value Sin(Value angle, bool radians)
-        => ExactFunctions.TrySin(angle, radians, out var exact) ? exact : FromDouble(SinOf(angle, radians, quarterTurns: 0));
+        => ExactFunctions.TrySin(angle, radians, out var exact) ? exact : FromReal(SinOf(angle, radians, quarterTurns: 0));
 
     public static Value Cos(Value angle, bool radians)
-        => ExactFunctions.TryCos(angle, radians, out var exact) ? exact : FromDouble(SinOf(angle, radians, quarterTurns: 1));
+        => ExactFunctions.TryCos(angle, radians, out var exact) ? exact : FromReal(SinOf(angle, radians, quarterTurns: 1));
 
     /// <summary>sin of the angle plus a number of quarter turns, so that cos is sin one quarter further on.</summary>
-    private static double SinOf(Value angle, bool radians, int quarterTurns)
+    private static Real SinOf(Value angle, bool radians, int quarterTurns)
     {
-        double rest = ReduceAngle(angle, radians, out int quadrant);
+        var rest = ReduceAngle(angle, radians, out int quadrant);
         return ((quadrant + quarterTurns) % 4) switch
         {
-            0 => Math.Sin(rest),
-            1 => Math.Cos(rest),
-            2 => -Math.Sin(rest),
-            _ => -Math.Cos(rest),
+            0 => Real.Sin(rest),
+            1 => Real.Cos(rest),
+            2 => -Real.Sin(rest),
+            _ => -Real.Cos(rest),
         };
     }
 
     public static Value Tan(Value angle, bool radians)
     {
         if (ExactFunctions.TryTan(angle, radians, out var exact)) return exact;
-        double rest = ReduceAngle(angle, radians, out int quadrant);
-        double tan = Math.Tan(rest);
-        if (quadrant % 2 == 0 ? Math.Abs(Math.Cos(rest)) < 1e-15 : tan == 0)
-            throw new MathErrorException("tan is undefined here");
-        return FromDouble(quadrant % 2 == 0 ? tan : -1 / tan);
+        var tan = Real.Tan(ReduceAngle(angle, radians, out int quadrant));
+        if (quadrant % 2 == 0) return FromReal(tan);
+        if (tan == Real.Zero) throw new MathErrorException("tan is undefined here");
+        return FromReal(-1 / tan);
     }
 
     /// <summary>
-    /// The angle in radians after taking off whole quarter turns, which are counted in
-    /// <paramref name="quadrant"/> (0 to 3). Degrees are reduced before they are converted: π/180
-    /// times 10¹²+1 is only known to 10⁻⁴, while the 1° that is left of it is exact. The same goes
-    /// for an exact multiple of π. Any other angle in radians is left to the maths library, which
-    /// reduces it properly itself.
+    /// The angle in radians, brought between −π/4 and π/4 by taking off whole quarter turns, which are
+    /// counted in <paramref name="quadrant"/> (0 to 3). An exact angle is reduced exactly: π/180 times
+    /// 10¹²+1 is known to fewer digits than the 1° that is left of it. Of any other angle nothing is
+    /// left, rather than its rounding error, when it is a whole number of quarter turns.
     /// </summary>
-    private static double ReduceAngle(Value angle, bool radians, out int quadrant)
+    private static Real ReduceAngle(Value angle, bool radians, out int quadrant)
     {
-        const double degree = Math.PI / 180.0;
         if (ExactFunctions.TryExactDegrees(angle, radians, out var degrees))
         {
             var quarters = (degrees / 90 + new BigRational(1, 2)).Floor();
             quadrant = (int)(((quarters % 4) + 4) % 4);
-            return (degrees - quarters * (BigRational)90).ToDouble() * degree;
+            return (degrees - quarters * (BigRational)90).ToReal() * Real.Pi / 180;
         }
+
         quadrant = 0;
-        if (radians) return angle.ToDouble();
-        double withinTurn = Math.IEEERemainder(angle.ToDouble(), 360);   // exact, unlike a division
-        double turns = Math.Round(withinTurn / 90);
+        var size = angle.ToReal();
+        if (radians)
+        {
+            if (Real.Abs(size) < SmallAngle) return size;
+            if (angle._exact?.AsRational is not { } r) return WithoutNoise(RealMath.ReduceRadians(size, out quadrant));
+            // 34 digits hold every integer of up to 34 digits, but of 10⁹+1/3 only 24 after the point.
+            return Real.Abs(size) < LargeAngle || (r.IsInteger && Real.Abs(size) < LargestInteger)
+                ? RealMath.ReduceRadians(size, out quadrant)
+                : RealMath.ReduceRadians(r.Numerator, r.Denominator, 0, out quadrant);
+        }
+
+        var withinTurn = Real.Ieee754Remainder(size, 360);   // exact, unlike a division
+        var turns = Real.Round(withinTurn / 90);
         quadrant = ((int)turns + 4) % 4;
-        return (withinTurn - 90 * turns) * degree;
+        return WithoutNoise(withinTurn - 90 * turns) * Real.Pi / 180;
+
+        Real WithoutNoise(Real rest) => RealMath.IsNoise(rest, size) ? Real.Zero : rest;
     }
 
+    private static readonly Real SmallAngle = (Real)0.78m;   // just below π/4
+    private static readonly Real LargeAngle = 100;
+
     public static Value Asin(Value x, bool radians)
-        => ExactFunctions.TryAsin(x, radians, out var exact) ? exact : FromDouble(FromRadians(Math.Asin(x.ToDouble()), radians));
+        => ExactFunctions.TryAsin(x, radians, out var exact) ? exact : FromReal(FromRadians(Real.Asin(x.ToReal()), radians));
 
     public static Value Acos(Value x, bool radians)
-        => ExactFunctions.TryAcos(x, radians, out var exact) ? exact : FromDouble(FromRadians(Math.Acos(x.ToDouble()), radians));
+        => ExactFunctions.TryAcos(x, radians, out var exact) ? exact : FromReal(FromRadians(Real.Acos(x.ToReal()), radians));
 
     public static Value Atan(Value x, bool radians)
-        => ExactFunctions.TryAtan(x, radians, out var exact) ? exact : FromDouble(FromRadians(Math.Atan(x.ToDouble()), radians));
+        => ExactFunctions.TryAtan(x, radians, out var exact) ? exact : FromReal(FromRadians(Real.Atan(x.ToReal()), radians));
 
-    public static Value Sinh(Value x) => FromDouble(Math.Sinh(x.ToDouble()));
-    public static Value Cosh(Value x) => FromDouble(Math.Cosh(x.ToDouble()));
-    public static Value Tanh(Value x) => FromDouble(Math.Tanh(x.ToDouble()));
-    public static Value Asinh(Value x) => FromDouble(Math.Asinh(x.ToDouble()));
-    public static Value Acosh(Value x) => FromDouble(Math.Acosh(x.ToDouble()));
-    public static Value Atanh(Value x) => FromDouble(Math.Atanh(x.ToDouble()));
+    public static Value Sinh(Value x) => FromReal(Real.Sinh(x.ToReal()));
+    public static Value Cosh(Value x) => FromReal(Real.Cosh(x.ToReal()));
+    public static Value Tanh(Value x) => FromReal(Real.Tanh(x.ToReal()));
+    public static Value Asinh(Value x) => FromReal(Real.Asinh(x.ToReal()));
+    public static Value Acosh(Value x) => FromReal(Real.Acosh(x.ToReal()));
+    public static Value Atanh(Value x) => FromReal(Real.Atanh(x.ToReal()));
 
-    public static Value Exp(Value x) => x.IsZero ? One : FromDouble(Math.Exp(x.ToDouble()));
+    public static Value Exp(Value x) => x.IsZero ? One : FromReal(Real.Exp(x.ToReal()));
 
     public static Value Ln(Value x)
     {
         if (x._exact is { } e && e.Equals(Numerics.Exact.One)) return Zero;
-        return FromDouble(NaturalLog(x));
+        return FromReal(NaturalLog(x));
     }
 
     public static Value Log10(Value x)
     {
         if (ExactFunctions.TryLog10(x, out var exact)) return exact;
-        if (OutsideDoubleRange(x, out var rational))
-            return FromDouble(BigInteger.Log10(rational.Numerator) - BigInteger.Log10(rational.Denominator));
-        if (IsNearOne(x, out _)) return FromDouble(NaturalLog(x) / Math.Log(10));
-        return FromDouble(Math.Log10(x.ToDouble()));
+        return FromReal(IsNearOne(x, out var distance) ? Real.Log10P1(distance) : Real.Log10(x.ToReal()));
     }
 
     public static Value LogBase(Value @base, Value x)
     {
         if (ExactFunctions.TryLogBase(@base, x, out var exact)) return exact;
-        // Checked on the exact value: 10^-400 is a valid base although it underflows to 0.
+        // Checked on the exact value: 1+10⁻⁴⁰ is a valid base although it rounds to 1.
         bool valid = @base._exact is { } b
             ? b.Sign > 0 && !b.Equals(Numerics.Exact.One)
-            : @base._approx > 0 && @base._approx != 1;
+            : @base._approx > Real.Zero && @base._approx != Real.One;
         if (!valid) throw new MathErrorException("Invalid logarithm base");
-        return FromDouble(NaturalLog(x) / NaturalLog(@base));
+        return FromReal(NaturalLog(x) / NaturalLog(@base));
     }
 
     /// <summary>
-    /// ln taken from the rational itself when the value is too large or too small for a double.
-    /// ln(200!) is 863, a perfectly ordinary number, even though 200! itself overflows. Next to 1
-    /// it is taken from the distance to 1, which a double of the value itself has mostly lost:
-    /// ln(1+10⁻²⁰) is 10⁻²⁰ and not 0.
+    /// ln x. Next to 1 it is taken from the distance to 1, which 34 digits of the value itself have
+    /// mostly lost: ln(1+10⁻⁴⁰) is 10⁻⁴⁰ and not 0.
     /// </summary>
-    private static double NaturalLog(Value x)
-    {
-        if (OutsideDoubleRange(x, out var rational))
-            return BigInteger.Log(rational.Numerator) - BigInteger.Log(rational.Denominator);
-        if (IsNearOne(x, out double distance)) return 2 * Math.Atanh(distance / (2 + distance));   // ln(1+d)
-        return Math.Log(x.ToDouble());
-    }
+    private static Real NaturalLog(Value x)
+        => IsNearOne(x, out var distance) ? Real.LogP1(distance) : Real.Log(x.ToReal());
 
     /// <summary>
     /// Sign and ln|x| of a value, for arithmetic on numbers whose size is out of range. The
     /// logarithm of zero is −∞.
     /// </summary>
-    internal static (int Sign, double Log) SignAndLog(Value x)
+    internal static (int Sign, Real Log) SignAndLog(Value x)
     {
-        if (x.IsZero) return (0, double.NegativeInfinity);
+        if (x.IsZero) return (0, Real.NegativeInfinity);
         return IsNegative(x) ? (-1, NaturalLog(-x)) : (1, NaturalLog(x));
     }
 
     /// <summary>True for an exact rational close to 1 but not equal to it, with x − 1 to full precision.</summary>
-    private static bool IsNearOne(Value x, out double distance)
+    private static bool IsNearOne(Value x, out Real distance)
     {
-        distance = 0;
+        distance = Real.Zero;
         if (x._exact?.AsRational is not { } r || r.IsOne) return false;
-        double approximation = r.ToDouble();
-        if (approximation is <= 0.5 or >= 1.5) return false;
-        distance = (r - BigRational.One).ToDouble();
-        return true;
+        distance = (r - BigRational.One).ToReal();
+        return Real.Abs(distance) < Half;
     }
 
-    private static bool OutsideDoubleRange(Value x, out BigRational rational)
-    {
-        rational = default;
-        double approximation = x.ToDouble();
-        if (double.IsFinite(approximation) && approximation != 0) return false;
-        if (x._exact?.AsRational is not { Sign: > 0 } r) return false;
-        rational = r;
-        return true;
-    }
+    private static Real FromRadians(Real rad, bool radians) => radians ? rad : rad * 180 / Real.Pi;
 
-    private static double FromRadians(double rad, bool radians) => radians ? rad : rad * 180.0 / Math.PI;
-
-    public override string ToString() => _exact?.ToString() ?? _approx.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+    public override string ToString() => _exact?.ToString() ?? _approx.ToString("G", System.Globalization.CultureInfo.InvariantCulture);
 }

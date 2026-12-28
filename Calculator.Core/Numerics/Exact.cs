@@ -9,11 +9,11 @@ public readonly record struct ExactTerm(BigRational Coefficient, BigInteger Radi
 {
     public bool IsRational => Radicand.IsOne && PiPower == 0;
 
-    public double ToDouble()
+    public Real ToReal()
     {
-        double v = Coefficient.ToDouble();
-        if (!Radicand.IsOne) v *= Math.Sqrt((double)Radicand);
-        if (PiPower != 0) v *= Math.Pow(Math.PI, PiPower);
+        var v = Coefficient.ToReal();
+        if (!Radicand.IsOne) v *= Real.Sqrt(RealMath.FromInteger(Radicand));
+        for (int i = 0; i < PiPower; i++) v *= Real.Pi;
         return v;
     }
 }
@@ -21,7 +21,7 @@ public readonly record struct ExactTerm(BigRational Coefficient, BigInteger Radi
 /// <summary>
 /// A symbolic number of the form Σ qᵢ·√rᵢ·π^kᵢ with rational qᵢ and square-free rᵢ — the
 /// "natural display" subset a scientific calculator shows exactly (fractions, surds, multiples
-/// of π). Operations that leave this set return null so the caller can fall back to a double.
+/// of π). Operations that leave this set return null so the caller can fall back to a decimal.
 /// Instances are immutable and kept canonical (sorted, like terms merged, no zero terms), so
 /// structural equality is value equality.
 /// </summary>
@@ -89,10 +89,10 @@ public sealed class Exact : IEquatable<Exact>
     public bool IsInteger => AsRational is { IsInteger: true };
 
     /// <summary>
-    /// Sign of the value. Exact for single terms; for sums of surds the double approximation is
-    /// only trusted while it is far from zero — near-cancelling sums such as (1−√2)²³ lose every
-    /// significant digit in a double, and reporting 0 there would skip the even-root guard and
-    /// make Abs return a negative number.
+    /// Sign of the value. Exact for single terms; for sums of surds the decimal approximation is
+    /// only trusted while it is far from zero — near-cancelling sums such as (1−√2)⁴⁵ lose every
+    /// significant digit there, and reporting 0 would skip the even-root guard and make Abs
+    /// return a negative number.
     /// </summary>
     public int Sign
     {
@@ -100,14 +100,8 @@ public sealed class Exact : IEquatable<Exact>
         {
             if (IsZero) return 0;
             if (_terms.Length == 1) return _terms[0].Coefficient.Sign;
-            double sum = 0, largest = 0;
-            foreach (var t in _terms)
-            {
-                double v = t.ToDouble();
-                sum += v;
-                largest = Math.Max(largest, Math.Abs(v));
-            }
-            if (double.IsFinite(sum) && Math.Abs(sum) > largest * 1e-8) return Math.Sign(sum);
+            var sum = Sum(out bool cancelled);
+            if (!cancelled) return Real.Sign(sum);
             var scaled = ScaledValue(out var uncertainty);
             return BigInteger.Abs(scaled) > uncertainty ? scaled.Sign : 0;
         }
@@ -132,25 +126,32 @@ public sealed class Exact : IEquatable<Exact>
         }
     }
 
-    public double ToDouble()
+    public double ToDouble() => (double)ToReal();
+
+    public Real ToReal()
     {
-        if (_terms.Length == 0) return 0;
-        if (_terms.Length == 1) return _terms[0].ToDouble();
-        double sum = 0, largest = 0;
+        if (_terms.Length == 0) return Real.Zero;
+        if (_terms.Length == 1) return _terms[0].ToReal();
+        var sum = Sum(out bool cancelled);
+        if (!cancelled) return sum;
+        // The terms cancelled away many of their significant digits (768398401 − 543339720√2 is
+        // 6.5e-10), so redo the sum exactly. Same test as in Sign, so the two never disagree about
+        // whether the value is zero.
+        var scaled = ScaledValue(out var uncertainty);
+        return BigInteger.Abs(scaled) > uncertainty ? RealMath.FromScaled(scaled, ScaleDigits) : Real.Zero;
+    }
+
+    /// <summary>The terms added up, and whether they cancelled so far that fewer than 30 digits are left.</summary>
+    private Real Sum(out bool cancelled)
+    {
+        Real sum = Real.Zero, largest = Real.Zero;
         foreach (var t in _terms)
         {
-            double v = t.ToDouble();
+            var v = t.ToReal();
             sum += v;
-            largest = Math.Max(largest, Math.Abs(v));
+            largest = Real.Max(largest, Real.Abs(v));
         }
-        // The terms cancelled away most of the double's significant digits (768398401 − 543339720√2
-        // is 6.5e-10, far below the 1e-7 resolution of either term), so redo the sum exactly.
-        if (double.IsFinite(sum) && Math.Abs(sum) <= largest * 1e-8)
-        {
-            var scaled = ScaledValue(out var uncertainty);
-            // Same test as Sign, so the two never disagree about whether the value is zero.
-            return BigInteger.Abs(scaled) > uncertainty ? new BigRational(scaled, Scale).ToDouble() : 0;
-        }
+        cancelled = Real.Abs(sum) * 10_000 <= largest;
         return sum;
     }
 
@@ -168,7 +169,7 @@ public sealed class Exact : IEquatable<Exact>
 
     /// <summary>
     /// The value multiplied by 10^<see cref="ScaleDigits"/> and truncated, together with a bound
-    /// on how far the result can be from the true product. Used where a double cannot decide.
+    /// on how far the result can be from the true product. Used where 34 digits cannot decide.
     /// </summary>
     private BigInteger ScaledValue(out BigInteger uncertainty)
     {

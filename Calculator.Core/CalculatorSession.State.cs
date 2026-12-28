@@ -91,18 +91,18 @@ public sealed partial class CalculatorSession
     private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
     private static int Number(string text) => int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture);
 
-    // "~2.5" for a double, and one "numerator/denominator/radicand/power of π" per term for an exact
+    // "~2.5" for a decimal, and one "numerator/denominator/radicand/power of π" per term for an exact
     // number: Ans = √2 has to come back as √2.
     private static string Encode(Value value)
     {
-        if (value.Exact is not { } exact) return "~" + value.ToDouble().ToString("R", CultureInfo.InvariantCulture);
+        if (value.Exact is not { } exact) return "~" + value.ToReal().ToString("G", CultureInfo.InvariantCulture);
         return string.Join(' ', exact.Terms.Select(t => string.Create(CultureInfo.InvariantCulture,
             $"{t.Coefficient.Numerator}/{t.Coefficient.Denominator}/{t.Radicand}/{t.PiPower}")));
     }
 
     private static Value DecodeValue(string text)
     {
-        if (text.StartsWith('~')) return Value.FromDouble(double.Parse(text[1..], CultureInfo.InvariantCulture));
+        if (text.StartsWith('~')) return Value.FromReal(Real.Parse(text[1..], CultureInfo.InvariantCulture));
         var terms = new List<ExactTerm>();
         foreach (string term in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {

@@ -1,3 +1,5 @@
+global using Real = System.Numerics.Decimal128;
+
 using Calculator.Core.Editing;
 using Calculator.Core.Evaluation;
 using Calculator.Core.Numerics;

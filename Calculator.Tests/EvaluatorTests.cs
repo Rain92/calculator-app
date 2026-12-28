@@ -185,7 +185,7 @@ public class EvaluatorTests
     [InlineData("0.5!")]
     [InlineData("(-1)!")]
     [InlineData("(-3)!")]
-    [InlineData("1000!")]          // 2568 digits: past what can be kept exact, and far past a double
+    [InlineData("3000!")]          // 9131 digits: past what can be kept exact, and past a decimal
     public void InvalidFactorialsAreMathErrors(string expr) => Assert.Throws<MathErrorException>(() => Eval(expr));
 
     [Theory]
@@ -294,15 +294,14 @@ public class EvaluatorTests
     [Theory]
     // sin/cos/tan used to be quantised to 14 significant digits before being stored, which is a
     // ~1e-14 perturbation of the value itself — invisible until something subtracts or divides.
-    [InlineData("1-cos(0.001)", 4.999999583255033e-7)]
-    [InlineData("frac(1,1-cos(0.001))", 2000000.1666980009)]
+    [InlineData("1-cos(0.001)", 4.9999995833333472e-7)]
+    [InlineData("frac(1,1-cos(0.001))", 2000000.166666675)]
     [InlineData("frac(sin(2*10^(-15)),10^(-15))", 2.0)]
     public void TrigResultsAreNotQuantisedBeforeUse(string expr, double expected)
         => Assert.Equal(expected, Eval(expr), Math.Abs(expected) * 1e-11);
 
     [Theory]
-    // ln(200!) is 863 — an ordinary number even though 200! itself is far outside double range,
-    // so the logarithm is taken from the integer rather than from its (infinite) approximation.
+    // ln(200!) is 863 — an ordinary number even though 200! itself is far outside double range.
     [InlineData("ln(200!)", 863.2319871924054)]
     [InlineData("log10(200!)", 374.8968886400403)]
     [InlineData("logbase(2,200!)", 1245.3805070592084)]

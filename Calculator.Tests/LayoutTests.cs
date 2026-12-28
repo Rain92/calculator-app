@@ -181,7 +181,7 @@ public class LayoutTests
     [Fact]
     public void Exp10RendersAsTimesTenWithSuperscript()
     {
-        var r = Layout(ValueFormatter.DecimalRow(2.5e18));
+        var r = Layout(ValueFormatter.DecimalRow((Real)2.5e18));
         var texts = r.Commands.OfType<TextCommand>().ToList();
         var label = texts.Single(t => t.Text == "×10");
         var exponent = texts.Where(t => t.X > label.X + 1).ToList();
