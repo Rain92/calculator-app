@@ -226,4 +226,37 @@ public class LayoutTests
         Assert.True(sizes.Count >= 2);
         Assert.True(sizes.Min() >= LayoutOptions.Default.MinFontSize - 1e-9);
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    [InlineData(12)]
+    public void DeeplyNestedContentIsMadeToFitTheHeight(int levels)
+    {
+        // 1+1/(1+1/(…)): the nested rows stop shrinking at MinFontSize, so scaling the root font
+        // alone left the innermost denominators below the bottom edge.
+        string text = "1";
+        for (int i = 0; i < levels; i++) text = $"1+frac(1,{text})";
+        var row = MathText.Parse(text);
+        var (layout, fontSize) = MathLayout.LayoutToFit(row, 26, double.PositiveInfinity, 73, new FakeMeasurer());
+        Assert.InRange(layout.Height, 0, 73 * 1.01);
+        Assert.InRange(fontSize, 1, 26);
+        Assert.All(layout.Carets, c => Assert.InRange(c.Bottom, 0, layout.Height + 0.01));
+    }
+
+    [Fact]
+    public void ContentThatFitsKeepsItsFontSize()
+    {
+        var (_, fontSize) = MathLayout.LayoutToFit(MathText.Parse("12+3"), 26, 300, 73, new FakeMeasurer());
+        Assert.Equal(26, fontSize);
+    }
+
+    [Fact]
+    public void AWideRowStaysReadableAndOverflowsInstead()
+    {
+        var row = MathText.Parse(new string('8', 200));
+        var (layout, fontSize) = MathLayout.LayoutToFit(row, 26, 300, 73, new FakeMeasurer());
+        Assert.Equal(8, fontSize);
+        Assert.True(layout.Width > 300);
+    }
 }

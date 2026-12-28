@@ -216,6 +216,54 @@ public class SessionTests
     }
 
     [Fact]
+    public void ClearCommitsThePreviewedResultLikeEquals()
+    {
+        var s = new CalculatorSession();
+        s.Digit('1'); s.Add(); s.Digit('3');                // never pressed "="
+        s.Clear();
+        Assert.True(s.Editor.IsEmpty);
+        Assert.False(s.HasCommittedResult);
+        Assert.Equal("0", ResultText(s));
+        Assert.Equal(4.0, s.Answer.ToDouble());
+
+        s.Digit('1'); s.Divide(); s.Ans();
+        Assert.Equal("frac(1,4)", ResultText(s));
+        s.HistoryBack();
+        Assert.Equal("1+3", Text(s.Editor));
+    }
+
+    [Fact]
+    public void ClearDoesNotEvaluateACommittedResultAgain()
+    {
+        var s = new CalculatorSession();
+        s.Digit('5'); s.Evaluate();
+        s.Multiply(); s.Digit('2'); s.Evaluate();           // Ans×2 = 10
+        s.Clear();
+        Assert.Equal(10.0, s.Answer.ToDouble());
+
+        s.Ans(); s.Multiply(); s.Digit('2'); s.Evaluate();  // 20
+        s.Left();                                           // re-opened, 20 still on screen
+        s.Clear();
+        Assert.Equal(20.0, s.Answer.ToDouble());
+    }
+
+    [Fact]
+    public void ClearDropsWhatDoesNotEvaluate()
+    {
+        var s = new CalculatorSession();
+        s.Digit('7'); s.Evaluate();
+        s.Digit('1'); s.Add(); s.Clear();                   // incomplete
+        s.Digit('1'); s.Divide(); s.Digit('0'); s.Clear();  // math error
+        s.Clear();                                          // nothing typed
+        Assert.Null(s.Error);
+        Assert.Equal("0", ResultText(s));
+        Assert.Equal(7.0, s.Answer.ToDouble());
+        s.HistoryBack();
+        Assert.Equal("7", Text(s.Editor));
+        Assert.False(s.CanHistoryBack);
+    }
+
+    [Fact]
     public void ClearAlsoResetsTheReplayCursor()
     {
         var s = new CalculatorSession();
@@ -274,5 +322,76 @@ public class SessionTests
         s.Clear();
         s.Digit('2'); s.Exp10(); s.Digit('3'); s.Evaluate();
         Assert.Equal("2000", ResultText(s));
+    }
+
+    [Fact]
+    public void ClearAfterOnlyBrowsingTheHistoryChangesNothing()
+    {
+        var s = new CalculatorSession();
+        s.Digit('5'); s.Evaluate();
+        s.Multiply(); s.Digit('2'); s.Evaluate();           // Ans×2 = 10
+        s.Clear();
+        s.Digit('3'); s.Add(); s.Digit('4'); s.Evaluate();  // 7
+        s.HistoryBack();
+        Assert.Equal("Ans*2", Text(s.Editor));              // previews 14, but nobody asked for it
+        s.Clear();
+        Assert.Equal(7.0, s.Answer.ToDouble());
+        s.HistoryBack();
+        Assert.Equal("3+4", Text(s.Editor));                // no duplicate entry either
+    }
+
+    [Fact]
+    public void ClearCommitsARecalledExpressionOnceItIsEdited()
+    {
+        var s = new CalculatorSession();
+        s.Digit('3'); s.Add(); s.Digit('4'); s.Evaluate();
+        s.Clear();
+        s.HistoryBack();
+        s.Digit('0');                                       // 3+40
+        s.Clear();
+        Assert.Equal(43.0, s.Answer.ToDouble());
+    }
+
+    // ----- angle unit -----
+
+    private static CalculatorSession SineOfThirtyInRadians()
+    {
+        var s = new CalculatorSession();
+        s.Function(FunctionKind.Sin); s.Digit('3'); s.Digit('0'); s.Evaluate();
+        return s;
+    }
+
+    [Fact]
+    public void SwitchingTheAngleUnitRecalculatesAReopenedResult()
+    {
+        var s = SineOfThirtyInRadians();
+        s.Left();
+        s.UseRadians = false;
+        Assert.Equal("frac(1,2)", ResultText(s));           // not −0.988 under a DEG label
+        Assert.Equal(0.5, s.Answer.ToDouble());             // Ans is what is on screen
+        Assert.True(s.IsEditing);
+    }
+
+    [Fact]
+    public void ReopeningAResultFromTheOtherAngleUnitRecalculatesIt()
+    {
+        var s = SineOfThirtyInRadians();
+        s.UseRadians = false;                               // a finished result is left alone ...
+        Assert.StartsWith("-0.988", ResultText(s));
+        s.Left();                                           // ... until it is being edited again
+        Assert.Equal("frac(1,2)", ResultText(s));
+    }
+
+    [Fact]
+    public void RecalculatingForTheAngleUnitUsesTheAnsOfTheOriginalCalculation()
+    {
+        var s = new CalculatorSession();
+        s.Digit('5'); s.Evaluate();
+        s.Multiply(); s.Digit('2'); s.Evaluate();           // Ans×2 = 10
+        s.Left();
+        s.UseRadians = false;
+        s.UseRadians = true;
+        Assert.Equal("10", ResultText(s));                  // not 20 or 40
+        Assert.Equal(10.0, s.Answer.ToDouble());
     }
 }

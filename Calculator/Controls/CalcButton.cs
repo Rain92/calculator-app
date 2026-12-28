@@ -191,8 +191,11 @@ public class CalcButton : ContentView
     private async void OnTapped(object? sender, TappedEventArgs e)
     {
         HapticHelper.Tap();
-        await this.ScaleToAsync(0.92, 60, Easing.CubicIn);
+        // The key acts first and is animated afterwards. Waiting for the animation delayed every key
+        // by 60 ms, and two keys whose animations ended in the same slow frame could take effect in
+        // the wrong order: AC followed quickly by 1 cleared the 1.
         Clicked?.Invoke(this, EventArgs.Empty);
+        await this.ScaleToAsync(0.92, 60, Easing.CubicIn);
         await this.ScaleToAsync(1.0, 60, Easing.CubicOut);
     }
 }

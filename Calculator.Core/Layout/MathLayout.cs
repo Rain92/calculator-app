@@ -43,6 +43,40 @@ public static class MathLayout
         return new LayoutResult(box.Width, box.Ascent + box.Descent, box.Ascent, commands, carets);
     }
 
+    /// <summary>The root font size is not reduced below this just to make a row fit.</summary>
+    private const double MinRootFontSize = 8;
+
+    /// <summary>
+    /// Lays a row out at the given font size, or at a smaller one if it would not fit. The height is
+    /// binding, because nothing scrolls vertically; the width gives way at the smallest readable
+    /// size (pass infinity where the row may scroll). Returns the font size that was used.
+    /// </summary>
+    public static (LayoutResult Layout, double FontSize) LayoutToFit(
+        MathRow row, double fontSize, double maxWidth, double maxHeight, ITextMeasurer measurer)
+    {
+        var layout = Layout(row, fontSize, measurer);
+        double scale = Math.Min(maxHeight / layout.Height, maxWidth / layout.Width);
+        if (scale >= 0.999) return (layout, fontSize);
+
+        fontSize = Math.Max(MinRootFontSize, fontSize * scale);
+        layout = Layout(row, fontSize, measurer);
+        if (layout.Height <= maxHeight * 1.001) return (layout, fontSize);
+
+        // Nested rows stop shrinking at MinFontSize, so a deeply nested expression is still too
+        // tall. Scaling that floor along with the font makes everything shrink in proportion;
+        // small print beats a denominator that is being typed outside the display. Lines have a
+        // minimum thickness that does not scale, which is why one step is not always enough.
+        double minimum = LayoutOptions.Default.MinFontSize;
+        for (int i = 0; i < 5 && layout.Height > maxHeight * 1.001; i++)
+        {
+            double rest = maxHeight / layout.Height;
+            fontSize *= rest;
+            minimum *= rest;
+            layout = Layout(row, fontSize, measurer, new LayoutOptions { MinFontSize = minimum });
+        }
+        return (layout, fontSize);
+    }
+
     /// <summary>A laid-out fragment with its origin at (left, baseline).</summary>
     private sealed class Box
     {

@@ -296,4 +296,29 @@ public class SymbolicDifferentiationTests
         Assert.False(s.HasSymbolicResult);
         Assert.False(s.HasCommittedResult);
     }
+
+    [Fact]
+    public void ContinuingFromASymbolicResultEvaluatesSymbolically()
+    {
+        var s = TypeDerivativeOfXSquared();
+        s.Evaluate();
+        s.Add(); s.Digit('1');
+        s.Evaluate();
+        Assert.Null(s.Error);
+        Assert.Equal("2X+1", ResultText(s));
+        s.Square();
+        s.Evaluate();
+        Assert.Equal("(2X+1)^(2)", ResultText(s));
+    }
+
+    // ----- roots of even powers -----
+
+    [Theory]
+    [InlineData("sqrt(X^2)", "frac(X,abs(X))")]
+    [InlineData("X*sqrt(X^2)", "2abs(X)")]
+    [InlineData("sqrt(X^4)", "2X")]
+    [InlineData("root(3,X^3)", "1")]
+    [InlineData("sqrt(X)^2", "1")]
+    public void ARootOfAnEvenPowerIsAnAbsoluteValue(string body, string expected)
+        => Assert.Equal(expected, Derivative(body));
 }

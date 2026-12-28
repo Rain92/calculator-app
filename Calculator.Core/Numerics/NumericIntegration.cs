@@ -56,6 +56,8 @@ public static class NumericIntegration
     private const int SeedSegments = 16;
     private const double RelativeTolerance = 1e-12;
     private const double AcceptableTolerance = 1e-7;
+    private const double SmallResultTolerance = 1e-10;
+    private const int PatientIntervals = 100;
 
     public static double Integrate(Func<double, double> f, double a, double b)
     {
@@ -74,18 +76,24 @@ public static class NumericIntegration
         bool bisected = false;
         while (true)
         {
-            double total = 0, error = 0;
+            double total = 0, error = 0, absolute = 0;
             int worst = 0;
             for (int i = 0; i < intervals.Count; i++)
             {
                 total += intervals[i].Value;
                 error += intervals[i].Error;
+                absolute += intervals[i].Absolute;
                 if (intervals[i].Error > intervals[worst].Error) worst = i;
             }
             if (!double.IsFinite(total)) throw new MathErrorException("Integral is undefined");
 
             double scale = Math.Max(1, Math.Abs(total));
-            if (bisected && error <= RelativeTolerance * scale) return total;
+            // The first tolerance is absolute for a result below 1, and says nothing about the
+            // digits of ∫√x over [0, 10⁻⁹]. So the error also has to be small next to ∫|f| — for a
+            // limited number of bisections, because an integrand that is itself mostly round-off
+            // never gets there.
+            bool resolved = error <= SmallResultTolerance * absolute || intervals.Count >= PatientIntervals;
+            if (bisected && error <= RelativeTolerance * scale && resolved) return total;
             if (intervals.Count >= MaxIntervals)
             {
                 if (error <= AcceptableTolerance * scale) return total;
@@ -100,7 +108,8 @@ public static class NumericIntegration
         }
     }
 
-    private readonly record struct Segment(double Left, double Right, double Value, double Error);
+    /// <param name="Absolute">∫|f| over the segment: the scale its error has to be judged by.</param>
+    private readonly record struct Segment(double Left, double Right, double Value, double Error, double Absolute);
 
     private static Segment Evaluate(Func<double, double> f, double left, double right)
     {
@@ -111,10 +120,13 @@ public static class NumericIntegration
         double fc = samples.At(centre);
         double kronrod = KronrodWeights[7] * fc;
         double gauss = GaussWeights[3] * fc;
+        double absolute = KronrodWeights[7] * Math.Abs(fc);
         for (int k = 0; k < 7; k++)
         {
             double dx = half * Nodes[k];
-            double pair = samples.At(centre - dx) + samples.At(centre + dx);
+            double lower = samples.At(centre - dx), upper = samples.At(centre + dx);
+            double pair = lower + upper;
+            absolute += KronrodWeights[k] * (Math.Abs(lower) + Math.Abs(upper));
             kronrod += KronrodWeights[k] * pair;
             if (k % 2 == 1) gauss += GaussWeights[k / 2] * pair;
         }
@@ -125,7 +137,7 @@ public static class NumericIntegration
         {
             // A segment too narrow to bisect any further has nothing left to discover: every
             // abscissa has rounded onto a bound. Its contribution is negligible by construction.
-            if (!(left < centre && centre < right)) return new Segment(left, right, 0, 0);
+            if (!(left < centre && centre < right)) return new Segment(left, right, 0, 0, 0);
             // Otherwise the integrand is defined nowhere here, which no amount of bisection fixes.
             throw samples.Failure ?? new MathErrorException("Integral is undefined");
         }
@@ -135,7 +147,7 @@ public static class NumericIntegration
         // the largest value it did see, so this segment is bisected before any other. That bound
         // shrinks to nothing around an integrable singularity and stays put around a pole.
         if (samples.Undefined) error += 2 * Math.Abs(half) * Math.Max(samples.Largest, 1);
-        return new Segment(left, right, kronrod, error);
+        return new Segment(left, right, kronrod, error, absolute * half);
     }
 
     /// <summary>Samples the integrand, counting points where it is undefined as zero contributions.</summary>

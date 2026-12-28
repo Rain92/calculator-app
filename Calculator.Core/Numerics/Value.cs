@@ -202,13 +202,23 @@ public readonly struct Value
     public static Value Factorial(Value a)
     {
         int n = RequireCount(a, "Factorial");
-        BigInteger result = BigInteger.One;
-        for (int i = 2; i <= n; i++)
+        if (n >= Factorials.Length) throw new MathErrorException("Factorial result is too large");
+        return FromExact(Numerics.Exact.FromInteger(Factorials[n]));
+    }
+
+    /// <summary>Every factorial that can be kept exact (some 400), so X! inside a Σ is a lookup.</summary>
+    private static readonly BigInteger[] Factorials = BuildFactorials();
+
+    private static BigInteger[] BuildFactorials()
+    {
+        var table = new List<BigInteger>();
+        var running = BigInteger.One;
+        while (running.GetBitLength() <= Numerics.Exact.MaxRationalBits)
         {
-            result *= i;
-            RequireInBounds(result, "Factorial");
+            table.Add(running);
+            running *= table.Count;
         }
-        return FromExact(Numerics.Exact.FromInteger(result));
+        return table.ToArray();
     }
 
     public static Value Permutation(Value n, Value r)
@@ -293,9 +303,12 @@ public readonly struct Value
     public static Value LogBase(Value @base, Value x)
     {
         if (ExactFunctions.TryLogBase(@base, x, out var exact)) return exact;
-        double b = @base.ToDouble();
-        if (b <= 0 || b == 1) throw new MathErrorException("Invalid logarithm base");
-        return FromDouble(NaturalLog(x) / Math.Log(b));
+        // Checked on the exact value: 10^-400 is a valid base although it underflows to 0.
+        bool valid = @base._exact is { } b
+            ? b.Sign > 0 && !b.Equals(Numerics.Exact.One)
+            : @base._approx > 0 && @base._approx != 1;
+        if (!valid) throw new MathErrorException("Invalid logarithm base");
+        return FromDouble(NaturalLog(x) / NaturalLog(@base));
     }
 
     /// <summary>

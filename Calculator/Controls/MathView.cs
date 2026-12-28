@@ -29,15 +29,34 @@ public class MathView : GraphicsView
     private Color _scrollHintBackground = Colors.Transparent;
     private Thickness _contentPadding = new(6, 4);
 
+    /// <summary>How long a finger has to stay down before <see cref="LongPressed"/> fires.</summary>
+    private const int LongPressMilliseconds = 500;
+
+    /// <summary>Movement tolerated during a long press, in device-independent units.</summary>
+    private const double LongPressSlop = 16;
+
+    private IDispatcherTimer? _longPressTimer;
+    private PointF _pressOrigin;
+
     public MathView()
     {
         _drawable = new MathDrawable(this);
         Drawable = _drawable;
         StartInteraction += OnStartInteraction;
+        DragInteraction += OnDragInteraction;
+        EndInteraction += OnEndInteraction;
+        CancelInteraction += OnCancelInteraction;
     }
 
     /// <summary>Raised when the user taps the view, with the cursor position closest to the touch.</summary>
     public event EventHandler<Cursor>? CaretRequested;
+
+    /// <summary>
+    /// Raised when the user holds a finger still on the view for <see cref="LongPressMilliseconds"/>.
+    /// MAUI has no long-press gesture recogniser, and GraphicsView consumes the touch stream
+    /// itself, so the press is timed from the interaction events the canvas already reports.
+    /// </summary>
+    public event EventHandler? LongPressed;
 
     public MathRow? Content { get => _content; set { _content = value; Invalidate(); } }
     public double FontSize { get => _fontSize; set { _fontSize = value; Invalidate(); } }
@@ -59,6 +78,45 @@ public class MathView : GraphicsView
         var p = e.Touches[0];
         if (_drawable.HitTest(p.X, p.Y) is { } cursor)
             CaretRequested?.Invoke(this, cursor);
+        BeginLongPress(p);
+    }
+
+    private void OnDragInteraction(object? sender, TouchEventArgs e)
+    {
+        // A finger that travels is a drag, not a press — and on a small target the touch point
+        // jitters by a pixel or two while held, which is why this has a tolerance rather than
+        // cancelling on any movement at all.
+        if (e.Touches.Length == 0) return;
+        var p = e.Touches[0];
+        if (Math.Abs(p.X - _pressOrigin.X) > LongPressSlop || Math.Abs(p.Y - _pressOrigin.Y) > LongPressSlop)
+            CancelLongPress();
+    }
+
+    private void OnEndInteraction(object? sender, TouchEventArgs e) => CancelLongPress();
+    private void OnCancelInteraction(object? sender, EventArgs e) => CancelLongPress();
+
+    private void BeginLongPress(PointF origin)
+    {
+        if (LongPressed is null) return;
+        _pressOrigin = origin;
+        _longPressTimer ??= CreateLongPressTimer();
+        _longPressTimer.Stop();
+        _longPressTimer.Start();
+    }
+
+    private void CancelLongPress() => _longPressTimer?.Stop();
+
+    private IDispatcherTimer CreateLongPressTimer()
+    {
+        var timer = Dispatcher.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(LongPressMilliseconds);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            LongPressed?.Invoke(this, EventArgs.Empty);
+        };
+        return timer;
     }
 
     private sealed class MathDrawable : IDrawable, ITextMeasurer
@@ -89,18 +147,9 @@ public class MathView : GraphicsView
             double availW = Math.Max(1, rect.Width - pad.HorizontalThickness);
             double availH = Math.Max(1, rect.Height - pad.VerticalThickness);
 
-            double fontSize = _view.FontSize;
-            var layout = MathLayout.Layout(content, fontSize, this);
-
             // Never overflow vertically; overflow horizontally only when scrolling is allowed.
-            double scale = 1;
-            if (layout.Height > availH) scale = Math.Min(scale, availH / layout.Height);
-            if (_view.ShrinkToFit && layout.Width > availW) scale = Math.Min(scale, availW / layout.Width);
-            if (scale < 0.999)
-            {
-                fontSize = Math.Max(8, fontSize * scale);
-                layout = MathLayout.Layout(content, fontSize, this);
-            }
+            double maxWidth = _view.ShrinkToFit ? availW : double.PositiveInfinity;
+            var (layout, fontSize) = MathLayout.LayoutToFit(content, _view.FontSize, maxWidth, availH, this);
 
             double originX = layout.Width > availW ? rect.Left + pad.Left : _view.HorizontalContentAlignment switch
             {

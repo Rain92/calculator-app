@@ -2,11 +2,11 @@
 
     <PropertyGroup>
         <!-- ARM Android only. The other platforms are deliberately not built: dropping them keeps
-             one toolchain, one runtime identifier and one AOT pass to reason about. -->
-        <TargetFrameworks>net10.0-android</TargetFrameworks>
+             one toolchain and one runtime identifier to reason about. -->
+        <TargetFrameworks>net11.0-android</TargetFrameworks>
 
         <!-- 64-bit ARM is the only Android ABI worth shipping now: Play has required 64-bit since
-             2019 and every device running the API 21+ this app targets has it. Adding android-arm
+             2019 and every device running the API 24+ this app targets has it. Adding android-arm
              back is a one-word change if a 32-bit device ever needs it. -->
         <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
 
@@ -35,20 +35,21 @@
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
         <ApplicationVersion>1</ApplicationVersion>
 
-        <SupportedOSPlatformVersion>21.0</SupportedOSPlatformVersion>
+        <!-- API 24 (Android 7.0) is the lowest .NET 11 supports: its CoreCLR runtime needs it. -->
+        <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
     </PropertyGroup>
 
-    <!-- Ahead-of-time compilation, Release only: AOT costs minutes per build, and a Debug cycle
-         needs none of it. MAUI cannot use NativeAOT — XAML inflation and the handler registry
-         resolve types by reflection at run time — so this is Mono AOT, which compiles the IL to
-         native arm64 and leaves the runtime in place. Profiled AOT restricts the native code to
-         what the bundled startup profile actually touches, which is most of the launch win for a
-         fraction of the size. -->
+    <!-- Ahead-of-time compilation, Release only. .NET 11 runs Android apps on CoreCLR; Mono and its
+         AOT settings (RunAOTCompilation, AndroidEnableProfiledAot, ...) are gone, and ReadyToRun is
+         what compiles the IL to native arm64 now. By default it covers little more than a startup
+         profile and leaves the rest to the JIT; the full setting covers everything, the math engine
+         in Calculator.Core included. That adds about 4.5 MB to the APK; on an x64 emulator neither
+         the cold start nor the first key presses got measurably faster. It needs trimming: without
+         PublishTrimmed the Android SDK turns ReadyToRun off again. -->
     <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-        <RunAOTCompilation>true</RunAOTCompilation>
-        <AndroidEnableProfiledAot>true</AndroidEnableProfiledAot>
-        <AndroidStripILAfterAOT>true</AndroidStripILAfterAOT>
         <PublishTrimmed>true</PublishTrimmed>
+        <PublishReadyToRun>true</PublishReadyToRun>
+        <MauiEnableFullReadyToRun>true</MauiEnableFullReadyToRun>
     </PropertyGroup>
 
     <ItemGroup>
@@ -61,8 +62,10 @@
         <MauiIcon Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) != 'android'"
                   Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" ForegroundScale="1.5" Color="#1E1F23"/>
 
-        <!-- Splash Screen -->
-        <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#512BD4" BaseSize="128,128"/>
+        <!-- Splash Screen. The colour is the page background, not the template's .NET purple: the
+             launch frame Android shows before the first real frame is then the same colour as the
+             app, so a cold start no longer flashes a branded banner. -->
+        <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#1A1A1A" BaseSize="160,160"/>
 
         <!-- Images -->
         <MauiImage Include="Resources\Images\*"/>
@@ -77,7 +80,7 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)"/>
-        <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0"/>
+        <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="11.0.1"/>
     </ItemGroup>
 
     <ItemGroup>

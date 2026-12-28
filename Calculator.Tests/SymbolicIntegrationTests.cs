@@ -254,4 +254,17 @@ public class SymbolicIntegrationTests
         var row = MathText.Parse("deriv(,integral(,,sin(X)))");
         Assert.Equal("sin(X)", Text(SymbolicMath.ResolveToRow(row, true, Value.Zero)));
     }
+
+    [Fact]
+    public void ARootOfASquareIntegratesAsAnAbsoluteValue()
+        => Assert.Equal("frac(Xabs(X),2)", Antiderivative("sqrt(X^2)"));
+
+    [Fact]
+    public void ANegativePowerOfZeroIsAMathError()
+    {
+        var s = new CalculatorSession();
+        s.Integral(); s.Digit('0'); s.Reciprocal();
+        s.Evaluate();
+        Assert.Equal("Math ERROR", s.Error);
+    }
 }

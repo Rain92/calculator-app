@@ -1,5 +1,6 @@
 using Calculator.Core;
 using Calculator.Core.Editing;
+using Calculator.Services;
 
 namespace Calculator;
 
@@ -24,15 +25,21 @@ public partial class MainPage : ContentPage
     private static readonly Color ErrorColor = Color.FromArgb("#B00020");
     private static readonly Color PanelColor = Color.FromArgb("#D4E8D4");
 
+    private const string ShowDecimalKey = "ShowDecimal";
+    private const string UseRadiansKey = "UseRadians";
+
     public MainPage()
     {
         InitializeComponent();
+        _session.ShowDecimal = Preferences.Default.Get(ShowDecimalKey, false);
+        _session.UseRadians = Preferences.Default.Get(UseRadiansKey, true);
         ExpressionView.InkColor = InkColor;
         ExpressionView.PlaceholderColor = PlaceholderColor;
         ExpressionView.ScrollHintBackground = PanelColor;
         ResultView.PlaceholderColor = PlaceholderColor;
         ResultView.ScrollHintBackground = PanelColor;
         ExpressionView.CaretRequested += OnCaretRequested;
+        ResultView.LongPressed += OnResultLongPressed;
         UpdateDisplay();
         StartBlinkTimer();
     }
@@ -173,6 +180,7 @@ public partial class MainPage : ContentPage
     private void OnToggleDisplayClicked(object? sender, EventArgs e)
     {
         _session.ToggleDisplayMode();
+        Preferences.Default.Set(ShowDecimalKey, _session.ShowDecimal);
         ResetShift();
     }
 
@@ -333,6 +341,55 @@ public partial class MainPage : ContentPage
         ResetShift();
     }
 
+    // ===== Copying the result =====
+
+    // A long press on the result puts it on the clipboard as one line of plain text. It copies what
+    // is on display, including the dim live preview of a half-typed expression — the number is
+    // there to be read, so it should be there to be taken. An error message copies nothing.
+    private async void OnResultLongPressed(object? sender, EventArgs e)
+    {
+        if (_session.ResultText() is not { } text) return;
+        try
+        {
+            await Clipboard.Default.SetTextAsync(text);
+        }
+        catch
+        {
+            return;   // no clipboard (a desktop session without one, say): stay silent
+        }
+        HapticHelper.Tap();
+        // Android 13 and up puts up its own clipboard confirmation, and showing a second one next
+        // to it just reads as a glitch — so the in-app pill is for the older versions that stay
+        // silent. Below API 33 the haptic would otherwise be the only sign anything happened.
+        if (OperatingSystem.IsAndroidVersionAtLeast(33)) return;
+        try
+        {
+            await ShowCopiedToast();
+        }
+        catch
+        {
+            // An async void handler takes the process down with it, and a confirmation animation
+            // interrupted by the page going away is not worth that.
+            CopiedToast.IsVisible = false;
+        }
+    }
+
+    // Each press restarts the toast, so holding the result twice in a row does not end up with two
+    // overlapping fades racing to set the opacity.
+    private int _toastGeneration;
+
+    private async Task ShowCopiedToast()
+    {
+        int generation = ++_toastGeneration;
+        CopiedToast.IsVisible = true;
+        await CopiedToast.FadeToAsync(1, 110);
+        await Task.Delay(750);
+        if (generation != _toastGeneration) return;
+        await CopiedToast.FadeToAsync(0, 260);
+        if (generation != _toastGeneration) return;
+        CopiedToast.IsVisible = false;
+    }
+
     // ===== Mode controls =====
 
     private void OnShiftClicked(object? sender, EventArgs e)
@@ -351,6 +408,7 @@ public partial class MainPage : ContentPage
     private void OnAngleModeClicked(object? sender, EventArgs e)
     {
         _session.UseRadians = !_session.UseRadians;
+        Preferences.Default.Set(UseRadiansKey, _session.UseRadians);
         ResetShift();
     }
 }

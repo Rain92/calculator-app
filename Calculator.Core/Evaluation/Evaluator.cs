@@ -40,8 +40,8 @@ public sealed class Evaluator
         BinaryExpr b => EvaluateBinary(b),
         FunctionExpr f => EvaluateFunction(f.Function, Evaluate(f.Argument)),
         RootExpr r => r.Index is null
-            ? Value.Sqrt(Evaluate(r.Radicand))
-            : Value.NthRoot(Evaluate(r.Index), Evaluate(r.Radicand)),
+            ? Value.Sqrt(AffordableRadicand(Evaluate(r.Radicand)))
+            : Value.NthRoot(Evaluate(r.Index), AffordableRadicand(Evaluate(r.Radicand))),
         LogBaseExpr l => Value.LogBase(Evaluate(l.Base), Evaluate(l.Argument)),
         VariableExpr => _variable ?? throw new MathErrorException("X is only defined inside an integral"),
         IntegralExpr i => Integrate(i),
@@ -64,6 +64,31 @@ public sealed class Evaluator
     private void ChargeWork()
     {
         if (--_work < 0) throw new WorkLimitException();
+    }
+
+    // An exact root has to factor its radicand, which costs far more than the one unit a loop
+    // iteration is charged: ΣΣ√(X+10¹²) stayed inside MaxWorkUnits and still ran for 12 seconds.
+    // Roots therefore draw on a budget of their own, and once it is spent they are taken in double
+    // arithmetic — the same step down from exact every other operation makes when it has to.
+    private const int MaxExactRootWork = 10_000;
+
+    private int _exactRootWork = MaxExactRootWork;
+
+    private Value AffordableRadicand(Value radicand)
+    {
+        if (radicand.Exact?.AsRational is not { } r) return radicand;
+        long bits = r.Numerator.GetBitLength() + r.Denominator.GetBitLength();
+        if (bits <= 27) return radicand;             // below 10⁴ squared: a few divisions
+        int cost = bits <= 64 ? 1 : 8 + (int)(bits / 32);   // big-integer divisions, by length
+        if (_exactRootWork >= cost)
+        {
+            _exactRootWork -= cost;
+            return radicand;
+        }
+        double approximation = radicand.ToDouble();
+        if (double.IsFinite(approximation) && approximation != 0) return Value.FromDouble(approximation);
+        for (; cost > 0; cost--) ChargeWork();       // out of a double's range: exact or nothing
+        return radicand;
     }
 
     private Value Sum(SumExpr sum)
@@ -151,7 +176,8 @@ public sealed class Evaluator
             BinaryOp.Subtract => left - right,
             BinaryOp.Multiply => left * right,
             BinaryOp.Divide => left / right,
-            BinaryOp.Power => Value.Power(left, right),
+            // A fractional exponent is a root, and costs what a root costs.
+            BinaryOp.Power => Value.Power(right.Exact?.AsRational is { IsInteger: false } ? AffordableRadicand(left) : left, right),
             BinaryOp.Permutation => Value.Permutation(left, right),
             BinaryOp.Combination => Value.Combination(left, right),
             _ => throw new ArgumentOutOfRangeException(nameof(b)),

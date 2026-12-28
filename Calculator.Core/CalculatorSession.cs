@@ -23,16 +23,36 @@ public sealed class CalculatorSession
     private MathRow? _draft;
 
     public MathEditor Editor { get; } = new();
-    public bool UseRadians { get; set; } = true;
+
+    /// <summary>
+    /// The angle unit. Switching it recalculates a result that is open for editing; a finished
+    /// result stays what it was until it is re-opened.
+    /// </summary>
+    public bool UseRadians
+    {
+        get => _useRadians;
+        set
+        {
+            _useRadians = value;
+            if (!_fresh) RecalculateForAngleUnit();
+        }
+    }
+
+    private bool _useRadians = true;
+
+    // What the result on screen was calculated with, so that it can be calculated again.
+    private bool _resultUsedRadians;
+    private Value _resultUsedAnswer = Value.Zero;
 
     /// <summary>
     /// The display mode, D (decimal) when true and S (symbolic) when false. Like the angle unit
     /// it is a sticky setting: S⇔D flips it for the result on screen, the live preview and every
-    /// following result, until it is toggled again.
+    /// following result, until it is toggled again. Settable so the app can restore the mode
+    /// the user left it in.
     /// </summary>
-    public bool ShowDecimal { get; private set; }
+    public bool ShowDecimal { get; set; }
 
-    /// <summary>The last committed answer (Ans). Zero before the first "=".</summary>
+    /// <summary>The last committed answer (Ans), set by "=" and AC. Zero before the first one.</summary>
     public Value Answer { get; private set; } = Value.Zero;
 
     /// <summary>The committed result currently on screen, or null while editing.</summary>
@@ -257,8 +277,17 @@ public sealed class CalculatorSession
         Editor.Backspace();
     }
 
+    /// <summary>
+    /// AC: start over, but keep the calculation being dismissed as if "=" had been pressed. The live
+    /// preview already shows its value, so AC followed by Ans has to mean the number that was on
+    /// screen. An expression that does not evaluate is dropped and leaves Ans and the history alone,
+    /// and so does one that was only looked at while stepping through the history.
+    /// </summary>
     public void Clear()
     {
+        // A result still on screen is committed already; evaluating "Ans×2" again would double it.
+        bool onlyRecalled = CanHistoryForward && SameText(_history[_historyCursor], Editor.Root);
+        if (!HasCommittedResult && !onlyRecalled) Evaluate();
         Editor.Clear();
         Result = null;
         _symbolicResult = null;
@@ -273,20 +302,20 @@ public sealed class CalculatorSession
     /// <summary>◀ — after a result this re-opens the expression with the cursor at its end.</summary>
     public void Left()
     {
-        if (_fresh) { ResumeEditing(); Editor.MoveToEnd(); return; }
+        if (_fresh) { ResumeEditing(); RecalculateForAngleUnit(); Editor.MoveToEnd(); return; }
         Editor.MoveLeft();
     }
 
     /// <summary>▶ — after a result this re-opens the expression with the cursor at its start.</summary>
     public void Right()
     {
-        if (_fresh) { ResumeEditing(); Editor.MoveToStart(); return; }
+        if (_fresh) { ResumeEditing(); RecalculateForAngleUnit(); Editor.MoveToStart(); return; }
         Editor.MoveRight();
     }
 
     public void SetCursor(Cursor cursor)
     {
-        if (_fresh) ResumeEditing();
+        if (_fresh) { ResumeEditing(); RecalculateForAngleUnit(); }
         Editor.SetCursor(cursor);
     }
 
@@ -299,6 +328,18 @@ public sealed class CalculatorSession
     {
         _fresh = false;
         Error = null;
+    }
+
+    /// <summary>
+    /// The display must not show sin(30 with the DEG label over the number RAD gave. The result is
+    /// calculated again from the Ans it started from, so "Ans×2" does not double, and stays a
+    /// committed one: Ans keeps being the number on screen.
+    /// </summary>
+    private void RecalculateForAngleUnit()
+    {
+        if (!HasCommittedResult || _resultUsedRadians == UseRadians) return;
+        Answer = _resultUsedAnswer;
+        TryCalculate();
     }
 
     // ----- history replay -----
@@ -360,20 +401,32 @@ public sealed class CalculatorSession
     public void Evaluate()
     {
         Error = null;
-        if (Editor.IsEmpty) return;
+        if (Editor.IsEmpty || !TryCalculate()) return;
+        _fresh = true;
+        Editor.MoveToEnd();
+        Remember(Editor.Root);
+    }
+
+    /// <summary>Sets the result and Ans from the expression in the editor, or the error it ends in.</summary>
+    private bool TryCalculate()
+    {
+        var answer = Answer;
         try
         {
             var expr = RowParser.Parse(Editor.Root);
-            if (SymbolicMath.IsIndefinite(expr)) EvaluateSymbolically(expr);
+            // An X that nothing binds makes the answer an expression too. That is what continuing
+            // from a symbolic result produces: (2X)+1 has no d/dX left in it, only the X.
+            if (SymbolicMath.IsIndefinite(expr) || ExprMath.ContainsVariable(expr)) EvaluateSymbolically(expr);
             else
             {
                 var value = new Evaluator(UseRadians, Answer).Evaluate(expr);
+                _symbolicResult = null;
                 Result = value;
                 Answer = value;
             }
-            _fresh = true;
-            Editor.MoveToEnd();
-            Remember(Editor.Root);
+            _resultUsedAnswer = answer;
+            _resultUsedRadians = UseRadians;
+            return true;
         }
         catch (CalculatorException ex)
         {
@@ -384,6 +437,7 @@ public sealed class CalculatorSession
             // A calculator may not crash on a keystroke. Anything unexpected reads as a math error.
             Fail("Math ERROR");
         }
+        return false;
     }
 
     /// <summary>d/dX with an empty point box: differentiate algebraically instead of sampling.</summary>
@@ -395,12 +449,14 @@ public sealed class CalculatorSession
             // The derivative turned out to be constant (d/dX of 5X, say), so it is an ordinary
             // answer: it goes into Ans and S⇔D applies to it like any other.
             var value = Value.FromRational(number.Value);
+            _symbolicResult = null;
             Result = value;
             Answer = value;
             return;
         }
         // Ans keeps its previous value: an expression in X is not a number.
         _symbolicResult = ExprRenderer.ToRow(resolved);
+        Result = null;
     }
 
     private void Fail(string error)
@@ -441,5 +497,19 @@ public sealed class CalculatorSession
         if (Editor.IsEmpty) return ValueFormatter.DecimalRow(0);
         var preview = Preview();
         return preview is { } p ? ValueFormatter.ToRow(p, ShowDecimal) : null;
+    }
+
+    /// <summary>
+    /// The result on screen as one line of plain text, for the clipboard; null when there is
+    /// nothing worth copying. What is copied is what is displayed, in the display mode currently
+    /// selected — so S mode yields "(2√3+3)/3" and D mode "2.154700538" for the same value. An
+    /// error message is not a result and copies as nothing.
+    /// </summary>
+    public string? ResultText()
+    {
+        if (Error is not null) return null;
+        if (ResultRow() is not { } row) return null;
+        string text = RowText.ToText(row);
+        return text.Length == 0 ? null : text;
     }
 }

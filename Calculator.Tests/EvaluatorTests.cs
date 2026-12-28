@@ -325,4 +325,11 @@ public class EvaluatorTests
     [Fact]
     public void EmptyRowIsIncomplete()
         => Assert.Throws<IncompleteExpressionException>(() => new Calculator.Core.Evaluation.Evaluator(true).Evaluate(new Calculator.Core.Editing.MathRow()));
+
+    [Theory]
+    [InlineData("logbase(10^(400),10^(800))", 2)]
+    [InlineData("logbase(10^(-400),10^(800))", -2)]
+    [InlineData("logbase(10^(400),10^(5))", 0.0125)]
+    public void ALogarithmBaseMayExceedTheRangeOfADouble(string text, double expected)
+        => Assert.Equal(expected, Eval(text), 12);
 }

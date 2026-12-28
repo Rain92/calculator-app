@@ -284,4 +284,59 @@ public class SumAndDerivativeTests
         Assert.True(d.Baseline < dx.Baseline);
         Assert.True(assign.X > dx.X && assign.FontSize < dx.FontSize);
     }
+
+    // ----- where the derivative does not exist, or hides next to a domain edge -----
+
+    [Theory]
+    [InlineData("deriv(0,abs(X))")]                 // a corner: the slopes are −1 and 1
+    [InlineData("deriv(0,abs(X)+X)")]
+    [InlineData("deriv(1,abs(X-1)+X^2)")]
+    [InlineData("deriv(0,root(3,X))")]              // a vertical tangent
+    [InlineData("deriv(0,1+root(3,X))")]
+    [InlineData("deriv(0,root(3,X^2))")]            // a cusp
+    [InlineData("deriv(0,sqrt(X))")]                // nothing to the left of 0
+    public void NoDerivativeIsAMathError(string text)
+        => Assert.Throws<MathErrorException>(() => Eval(text));
+
+    [Theory]
+    [InlineData("deriv(0,X*abs(X))", 0)]
+    [InlineData("deriv(0,abs(X)^3)", 0)]
+    [InlineData("deriv(0,X^5)", 0)]
+    [InlineData("deriv(0,X^2)", 0)]
+    [InlineData("deriv(1,(X-1)^2)", 0)]
+    [InlineData("deriv(0,cos(X))", 0)]
+    [InlineData("deriv(0,X-4X^3)", 1)]
+    [InlineData("deriv(0,X-100X^3)", 1)]
+    [InlineData("deriv(1.001,abs(X-1))", 1)]
+    [InlineData("deriv(-3,abs(X))", -1)]
+    [InlineData("deriv(-8,root(3,X))", 1.0 / 12)]
+    [InlineData("deriv(0,exp(X)-X)", 0)]
+    public void ASmoothPointNextToTroubleStillHasADerivative(string text, double expected)
+        => Assert.Equal(expected, Eval(text), 9);
+
+    [Theory]
+    [InlineData("deriv(1E(-9),ln(X))", 1e9)]
+    [InlineData("deriv(1E(-8),sqrt(X))", 5000)]
+    [InlineData("deriv(1E(-30),ln(X))", 1e30)]
+    [InlineData("deriv(1E(-6),ln(X))", 1e6)]
+    [InlineData("deriv(1E(-6),frac(1,X))", -1e12)]
+    [InlineData("deriv(0,ln(X+1E(-9)))", 1e9)]
+    public void DerivativesCloseToADomainEdgeAreResolved(string text, double expected)
+        => Assert.InRange(Eval(text) / expected, 1 - 1e-8, 1 + 1e-8);
+
+    // ----- cost -----
+
+    [Theory]
+    [InlineData("sum(1,400,sum(1,400,sqrt(X+1E(12))))")]
+    [InlineData("sum(1,400,sum(1,400,sqrt(X+1E(300))))")]
+    [InlineData("sum(1,400,sum(1,400,X!))")]
+    [InlineData("sum(1,400,sum(1,400,frac(1,X)))")]
+    [InlineData("sum(1,400,sum(1,400,X^(300)))")]
+    public void AnExpensiveBodyCannotStallAKeypress(string text)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        try { Eval(text); }
+        catch (WorkLimitException) { /* giving up is fine, hanging is not */ }
+        Assert.True(watch.Elapsed.TotalSeconds < 3, $"took {watch.Elapsed.TotalSeconds:0.0} s");
+    }
 }

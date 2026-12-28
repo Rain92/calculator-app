@@ -48,7 +48,7 @@ internal sealed class Simplifier
             // rule d/dX(ℯ^X) comes out as "ℯ^X·ln(ℯ)".
             FunctionExpr { Function: FunctionKind.Ln, Argument: ConstantExpr { Kind: ConstantKind.E } } => One,
             FunctionExpr f => new FunctionExpr(f.Function, Simplify(f.Argument)),
-            RootExpr r => new RootExpr(r.Index is null ? null : Simplify(r.Index), Simplify(r.Radicand)),
+            RootExpr r => SimplifyRoot(new RootExpr(r.Index is null ? null : Simplify(r.Index), Simplify(r.Radicand))),
             LogBaseExpr l => new LogBaseExpr(Simplify(l.Base), Simplify(l.Argument)),
             SumExpr s => new SumExpr(s.IsProduct, Simplify(s.Lower), Simplify(s.Upper), Simplify(s.Body)),
             IntegralExpr i => new IntegralExpr(
@@ -258,6 +258,15 @@ internal sealed class Simplifier
         Collect(root, inverted: false);
         if (zero) return Zero;
 
+        // f² = |f|², so an even power of f cancels against |f| below the bar: X²/|X| is |X|.
+        foreach (var factorBase in order)
+        {
+            if (factorBase is not FunctionExpr { Function: FunctionKind.Abs } abs || exponents[factorBase].Sign >= 0) continue;
+            if (!exponents.TryGetValue(abs.Argument, out var even) || even.Sign <= 0 || !IsEvenInteger(even)) continue;
+            exponents[factorBase] += even;
+            exponents[abs.Argument] = BigRational.Zero;
+        }
+
         var numerator = new List<Expr>();
         var denominator = new List<Expr>();
         foreach (var factorBase in order)
@@ -292,21 +301,52 @@ internal sealed class Simplifier
             case BinaryExpr { Op: BinaryOp.Power, Right: NumberExpr n } p:
             {
                 var (inner, exponent) = SplitPower(p.Left);
-                return (inner, exponent * n.Value);
+                return NestPower(inner, exponent, n.Value);
             }
             case RootExpr { Index: null } r:
             {
                 var (inner, exponent) = SplitPower(r.Radicand);
-                return (inner, exponent / new BigRational(2));
+                return NestPower(inner, exponent, new BigRational(1, 2));
             }
             case RootExpr { Index: NumberExpr i } r when i.Value.IsInteger && i.Value.Sign > 0:
             {
                 var (inner, exponent) = SplitPower(r.Radicand);
-                return (inner, exponent / i.Value);
+                return NestPower(inner, exponent, i.Value.Reciprocal());
             }
             default:
                 return (e, BigRational.One);
         }
+    }
+
+    /// <summary>
+    /// (f^inner)^outer as a single power. The exponents multiply, but an even power has already
+    /// thrown the sign of f away, and if the product is not even as well the base has to be |f|:
+    /// √(X²) is |X|, and calling it X gave d/dX √(X²) = 1 for negative X too.
+    /// </summary>
+    private static (Expr Base, BigRational Exponent) NestPower(Expr f, BigRational inner, BigRational outer)
+    {
+        var exponent = inner * outer;
+        bool signLost = inner.Numerator.IsEven && !exponent.Numerator.IsEven && !IsNonNegative(f);
+        return (signLost ? Fn(FunctionKind.Abs, f) : f, exponent);
+    }
+
+    private static bool IsEvenInteger(BigRational r) => r.IsInteger && r.Numerator.IsEven;
+
+    /// <summary>True when f cannot be negative by its form alone, so |f| would only be clutter.</summary>
+    private static bool IsNonNegative(Expr f) => f switch
+    {
+        NumberExpr n => !n.Value.IsNegative,
+        ConstantExpr { Kind: ConstantKind.Pi or ConstantKind.E } => true,
+        FunctionExpr { Function: FunctionKind.Abs or FunctionKind.Exp or FunctionKind.Cosh } => true,
+        RootExpr { Index: null } => true,
+        _ => false,
+    };
+
+    /// <summary>A root that comes out even is no longer a root: √(X⁴) = X², √(X²) = |X|.</summary>
+    private Expr SimplifyRoot(RootExpr root)
+    {
+        var (radicand, exponent) = SplitPower(root);
+        return exponent.IsInteger && exponent.Sign > 0 ? SimplifyPower(radicand, Num(exponent)) : root;
     }
 
     /// <summary>Constants lead and functions trail, so a product reads 2πXcos(X) every time.</summary>
@@ -332,7 +372,12 @@ internal sealed class Simplifier
         if (IsZero(e)) return One;
         if (IsOne(e)) return b;
         if (IsOne(b)) return One;
-        if (IsZero(b)) return Zero;
+        if (IsZero(b))
+        {
+            // TryFold has already swallowed the evaluator's own complaint about 0⁻¹ by now.
+            if (IsNumber(e, out var negative) && negative.IsNegative) throw new MathErrorException("Division by zero");
+            return Zero;
+        }
 
         if (IsNumber(b, out var numericBase) && IsNumber(e, out var numericExponent)
             && numericExponent.IsInteger && numericExponent.TryGetInt32(out int power)
@@ -343,9 +388,16 @@ internal sealed class Simplifier
                 && IntegerMath.DigitCount(value.Denominator) <= MaxFoldDigits) return Num(value);
         }
 
-        // (f^a)^b = f^(ab) whenever both exponents are plain numbers.
+        // (f^a)^b = f^(ab) whenever both exponents are plain numbers, give or take the sign of f.
         if (b is BinaryExpr { Op: BinaryOp.Power, Right: NumberExpr inner } nested && IsNumber(e, out var outer))
-            return SimplifyPower(nested.Left, Num(inner.Value * outer));
+        {
+            var (combinedBase, combined) = NestPower(nested.Left, inner.Value, outer);
+            return SimplifyPower(combinedBase, Num(combined));
+        }
+
+        // |f|² = f².
+        if (b is FunctionExpr { Function: FunctionKind.Abs } absolute && IsNumber(e, out var even) && IsEvenInteger(even))
+            return SimplifyPower(absolute.Argument, e);
 
         // (ab)ⁿ = aⁿbⁿ holds for every integer n, so (2X)³ collects into 8X³.
         if (IsNumber(e, out var integral) && integral.IsInteger

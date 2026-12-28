@@ -45,10 +45,22 @@
                      shrinks only when a deeply nested expression gets too tall. -->
                 <controls:MathView x:Name="ExpressionView" Grid.Row="0" FontSize="28"
                                    MinimumHeightRequest="76" BackgroundColor="Transparent"/>
-                <!-- Result: right aligned, scaled to fit its box. -->
+                <!-- Result: right aligned, scaled to fit its box. A long press copies it. -->
                 <controls:MathView x:Name="ResultView" Grid.Row="1" FontSize="36" HeightRequest="88"
                                    HorizontalContentAlignment="Right" ShrinkToFit="True" VerticalContentAlignment="Center"
                                    BackgroundColor="Transparent"/>
+                <!-- Long-press confirmation. It sits in the result row's left half, which the
+                     right-aligned result leaves free, and is opaque so a very wide result can
+                     only be covered, never mixed with. InputTransparent keeps it out of the way
+                     of the gesture that raised it. -->
+                <Border x:Name="CopiedToast" Grid.Row="1" BackgroundColor="#3D6B5E" Padding="9,3"
+                        HorizontalOptions="Start" VerticalOptions="Center" StrokeThickness="0"
+                        IsVisible="False" Opacity="0" InputTransparent="True">
+                    <Border.StrokeShape>
+                        <RoundRectangle CornerRadius="10"/>
+                    </Border.StrokeShape>
+                    <Label Text="Copied" TextColor="White" FontSize="11" FontAttributes="Bold"/>
+                </Border>
             </Grid>
         </Border>
 

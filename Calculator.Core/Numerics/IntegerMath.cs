@@ -9,6 +9,20 @@ public static class IntegerMath
     // a perfect square, or (if small enough) a product of at most two large primes.
     private const int TrialLimit = 10_007;
     private static readonly BigInteger TrialLimitCubed = BigInteger.Pow(TrialLimit, 3);
+    private static readonly uint[] TrialPrimes = PrimesUpTo(TrialLimit);
+
+    private static uint[] PrimesUpTo(int limit)
+    {
+        var composite = new bool[limit + 1];
+        var primes = new List<uint>();
+        for (int p = 2; p <= limit; p++)
+        {
+            if (composite[p]) continue;
+            primes.Add((uint)p);
+            for (long multiple = (long)p * p; multiple <= limit; multiple += p) composite[multiple] = true;
+        }
+        return primes.ToArray();
+    }
 
     public static int DigitCount(BigInteger n)
     {
@@ -77,15 +91,32 @@ public static class IntegerMath
         if (n.IsOne) return true;
 
         var m = n;
-        bool exhausted = false; // true when m < p² for the last p tried (so m is 1 or prime)
-        for (long p = 2; p <= TrialLimit; p = p == 2 ? 3 : p + 2)
+        int next = 0;
+        for (; next < TrialPrimes.Length && m > ulong.MaxValue; next++)
         {
-            if (p * p > m) { exhausted = true; break; }
-            if (m % p != 0) continue;
+            uint p = TrialPrimes[next];
             int e = 0;
-            while (m % p == 0) { m /= p; e++; }
+            while ((m % p).IsZero) { m /= p; e++; }
             if (e >= 2) square *= BigInteger.Pow(p, e / 2);
             if (e % 2 == 1) free *= p;
+        }
+
+        // The same loop on machine words. Nearly every radicand gets here straight away, and this
+        // runs for every √ in every term of a Σ.
+        bool exhausted = false; // true when m < p² for the last p tried (so m is 1 or prime)
+        if (m <= ulong.MaxValue)
+        {
+            ulong small = (ulong)m;
+            for (; next < TrialPrimes.Length; next++)
+            {
+                ulong p = TrialPrimes[next];
+                if (p * p > small) { exhausted = true; break; }
+                int e = 0;
+                while (small % p == 0) { small /= p; e++; }
+                if (e >= 2) square *= BigInteger.Pow(p, e / 2);
+                if (e % 2 == 1) free *= p;
+            }
+            m = small;
         }
 
         if (m.IsOne) return true;

@@ -30,11 +30,14 @@ public readonly struct BigRational : IEquatable<BigRational>, IComparable<BigRat
             numerator = -numerator;
             denominator = -denominator;
         }
-        var g = BigInteger.GreatestCommonDivisor(BigInteger.Abs(numerator), denominator);
-        if (!g.IsZero && !g.IsOne)
+        if (!denominator.IsOne)
         {
-            numerator /= g;
-            denominator /= g;
+            var g = BigInteger.GreatestCommonDivisor(BigInteger.Abs(numerator), denominator);
+            if (!g.IsZero && !g.IsOne)
+            {
+                numerator /= g;
+                denominator /= g;
+            }
         }
         if (numerator.IsZero) denominator = BigInteger.One;
         Numerator = numerator;

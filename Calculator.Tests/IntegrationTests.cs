@@ -155,4 +155,21 @@ public class IntegrationTests
         double Height(string text) => MathLayout.Layout(MathText.Parse(text), 20, new FakeMeasurer()).Commands.OfType<IntegralSignCommand>().Single().Height;
         Assert.True(Height("integral(0,1,frac(frac(1,X),2))") > Height("integral(0,1,X)"));
     }
+
+    // ----- results far below 1 -----
+
+    [Theory]
+    [InlineData("integral(0,1E(-9),sqrt(X))", 2.1081851067789195e-14)]
+    [InlineData("integral(0,1E(-6),ln(X))", -1.4815510557964274e-5)]
+    [InlineData("integral(0,1E(-3),X^2)", 3.3333333333333333e-10)]
+    [InlineData("integral(0,1E(-8),frac(1,sqrt(X)))", 2e-4)]
+    public void SmallIntegralsKeepTenDigits(string text, double expected)
+        => Assert.InRange(Eval(text) / expected, 1 - 2e-10, 1 + 2e-10);
+
+    [Theory]
+    [InlineData("integral(0,1,integral(0,X,X^2))", 1.0 / 12)]
+    [InlineData("integral(0,1,integral(0,X,sin(X)))", 0.1585290151921035)]
+    [InlineData("integral(0,0.1,integral(0,X,sqrt(X)))", 8.432740427115678e-4)]
+    public void NestedSmallIntegralsStayWithinTheWorkBudget(string text, double expected)
+        => Assert.InRange(Eval(text) / expected, 1 - 1e-8, 1 + 1e-8);
 }
