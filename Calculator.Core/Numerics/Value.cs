@@ -120,19 +120,30 @@ public readonly struct Value
                 }
             }
         }
-        double baseValue = @base.ToDouble(), exponentValue = exponent.ToDouble();
-        double result = Math.Pow(baseValue, exponentValue);
         // Math.Pow is NaN for every negative base with a fractional exponent, but a^(p/q) with an
         // odd q is a perfectly real number: (−2)^(2/3) is +∛4, not "Math ERROR".
-        if (double.IsNaN(result) && baseValue < 0
-            && exponent._exact?.AsRational is { } rational && !rational.Denominator.IsEven)
+        if (IsNegative(@base) && exponent._exact?.AsRational is { } rational && !rational.Denominator.IsEven)
         {
-            double magnitude = Math.Pow(-baseValue, exponentValue);
-            result = rational.Numerator.IsEven ? magnitude : -magnitude;
+            double magnitude = PositivePower(-@base, exponent.ToDouble());
+            return FromDouble(rational.Numerator.IsEven ? magnitude : -magnitude);
         }
-        return FromDouble(result);
+        return FromDouble(PositivePower(@base, exponent.ToDouble()));
     }
 
+    /// <summary>
+    /// base^exponent in double arithmetic. It goes through the logarithm of the exact base in the
+    /// two cases where the base itself does not survive the conversion to a double: 200! overflows,
+    /// although its cube root is an ordinary number, and 1+10⁻⁹ is off by 10⁻¹⁶, which the exponent
+    /// 10⁹ multiplies into the seventh digit of ℯ.
+    /// </summary>
+    private static double PositivePower(Value @base, double exponent)
+    {
+        bool logarithmic = OutsideDoubleRange(@base, out _)
+                           || (Math.Abs(exponent) > 1000 && IsNearOne(@base, out _));
+        return logarithmic ? Math.Exp(exponent * NaturalLog(@base)) : Math.Pow(@base.ToDouble(), exponent);
+    }
+
+    private static bool IsNegative(Value v) => v._exact is { } e ? e.Sign < 0 : v._approx < 0;
 
     /// <summary>Principal n-th root (n ≥ 1). Odd n accepts negative radicands.</summary>
     public static Value NthRoot(Value index, Value radicand)
@@ -140,8 +151,7 @@ public readonly struct Value
         if (index.TryGetInteger(out var nBig) && nBig >= 1 && nBig <= 512)
         {
             int n = (int)nBig;
-            bool negative = radicand.IsExact ? radicand._exact!.Sign < 0 : radicand._approx < 0;
-            if (negative)
+            if (IsNegative(radicand))
             {
                 if (n % 2 == 0) throw new MathErrorException("Even root of a negative number");
                 return -NthRoot(index, -radicand);
@@ -151,7 +161,7 @@ public readonly struct Value
                 var root = TryExactRoot(radicand._exact!, n);
                 if (root is not null) return FromExact(root);
             }
-            return FromDouble(Math.Pow(radicand.ToDouble(), 1.0 / n));
+            return FromDouble(PositivePower(radicand, 1.0 / n));
         }
         return Power(radicand, One / index);
     }
@@ -221,6 +231,30 @@ public readonly struct Value
         return table.ToArray();
     }
 
+    /// <summary>ln(n!), also for an n whose factorial is far beyond anything representable.</summary>
+    internal static double LogFactorial(BigInteger n)
+    {
+        if (n < Factorials.Length) return BigInteger.Log(Factorials[(int)n]);
+        double x = (double)n;   // Stirling's series; from n = 400 on the next term is below 10⁻¹⁵
+        return x * Math.Log(x) - x + 0.5 * Math.Log(2 * Math.PI * x) + 1 / (12 * x) - 1 / (360 * x * x * x);
+    }
+
+    /// <summary>
+    /// nPr or nCr in double arithmetic, for a caller that needs very many of them; null when the
+    /// result is too large for a double or the arguments are not valid counts.
+    /// </summary>
+    internal static Value? ApproximateArrangements(Value n, Value r, bool ordered)
+    {
+        if (!n.TryGetInteger(out var nBig) || !r.TryGetInteger(out var rBig)) return null;
+        if (rBig.Sign < 0 || rBig > nBig || nBig > MaxCombinatoricInput) return null;
+        int ni = (int)nBig, ri = (int)rBig;
+        if (!ordered) ri = Math.Min(ri, ni - ri);
+        double result = 1;
+        for (int i = 1; i <= ri && double.IsFinite(result); i++)
+            result = ordered ? result * (ni - ri + i) : result * (ni - ri + i) / i;
+        return double.IsFinite(result) ? FromDouble(result) : null;
+    }
+
     public static Value Permutation(Value n, Value r)
     {
         int ni = RequireCount(n, "nPr"), ri = RequireCount(r, "nPr");
@@ -255,17 +289,56 @@ public readonly struct Value
     // (1 − cos(0.001) came out wrong from its 8th digit). Exactly representable angles are already
     // handled by ExactFunctions, which is what makes sin(π) exactly 0.
     public static Value Sin(Value angle, bool radians)
-        => ExactFunctions.TrySin(angle, radians, out var exact) ? exact : FromDouble(Math.Sin(ToRadians(angle, radians)));
+        => ExactFunctions.TrySin(angle, radians, out var exact) ? exact : FromDouble(SinOf(angle, radians, quarterTurns: 0));
 
     public static Value Cos(Value angle, bool radians)
-        => ExactFunctions.TryCos(angle, radians, out var exact) ? exact : FromDouble(Math.Cos(ToRadians(angle, radians)));
+        => ExactFunctions.TryCos(angle, radians, out var exact) ? exact : FromDouble(SinOf(angle, radians, quarterTurns: 1));
+
+    /// <summary>sin of the angle plus a number of quarter turns, so that cos is sin one quarter further on.</summary>
+    private static double SinOf(Value angle, bool radians, int quarterTurns)
+    {
+        double rest = ReduceAngle(angle, radians, out int quadrant);
+        return ((quadrant + quarterTurns) % 4) switch
+        {
+            0 => Math.Sin(rest),
+            1 => Math.Cos(rest),
+            2 => -Math.Sin(rest),
+            _ => -Math.Cos(rest),
+        };
+    }
 
     public static Value Tan(Value angle, bool radians)
     {
         if (ExactFunctions.TryTan(angle, radians, out var exact)) return exact;
-        double rad = ToRadians(angle, radians);
-        if (Math.Abs(Math.Cos(rad)) < 1e-15) throw new MathErrorException("tan is undefined here");
-        return FromDouble(Math.Tan(rad));
+        double rest = ReduceAngle(angle, radians, out int quadrant);
+        double tan = Math.Tan(rest);
+        if (quadrant % 2 == 0 ? Math.Abs(Math.Cos(rest)) < 1e-15 : tan == 0)
+            throw new MathErrorException("tan is undefined here");
+        return FromDouble(quadrant % 2 == 0 ? tan : -1 / tan);
+    }
+
+    /// <summary>
+    /// The angle in radians after taking off whole quarter turns, which are counted in
+    /// <paramref name="quadrant"/> (0 to 3). Degrees are reduced before they are converted: π/180
+    /// times 10¹²+1 is only known to 10⁻⁴, while the 1° that is left of it is exact. The same goes
+    /// for an exact multiple of π. Any other angle in radians is left to the maths library, which
+    /// reduces it properly itself.
+    /// </summary>
+    private static double ReduceAngle(Value angle, bool radians, out int quadrant)
+    {
+        const double degree = Math.PI / 180.0;
+        if (ExactFunctions.TryExactDegrees(angle, radians, out var degrees))
+        {
+            var quarters = (degrees / 90 + new BigRational(1, 2)).Floor();
+            quadrant = (int)(((quarters % 4) + 4) % 4);
+            return (degrees - quarters * (BigRational)90).ToDouble() * degree;
+        }
+        quadrant = 0;
+        if (radians) return angle.ToDouble();
+        double withinTurn = Math.IEEERemainder(angle.ToDouble(), 360);   // exact, unlike a division
+        double turns = Math.Round(withinTurn / 90);
+        quadrant = ((int)turns + 4) % 4;
+        return (withinTurn - 90 * turns) * degree;
     }
 
     public static Value Asin(Value x, bool radians)
@@ -297,6 +370,7 @@ public readonly struct Value
         if (ExactFunctions.TryLog10(x, out var exact)) return exact;
         if (OutsideDoubleRange(x, out var rational))
             return FromDouble(BigInteger.Log10(rational.Numerator) - BigInteger.Log10(rational.Denominator));
+        if (IsNearOne(x, out _)) return FromDouble(NaturalLog(x) / Math.Log(10));
         return FromDouble(Math.Log10(x.ToDouble()));
     }
 
@@ -313,13 +387,37 @@ public readonly struct Value
 
     /// <summary>
     /// ln taken from the rational itself when the value is too large or too small for a double.
-    /// ln(200!) is 863, a perfectly ordinary number, even though 200! itself overflows.
+    /// ln(200!) is 863, a perfectly ordinary number, even though 200! itself overflows. Next to 1
+    /// it is taken from the distance to 1, which a double of the value itself has mostly lost:
+    /// ln(1+10⁻²⁰) is 10⁻²⁰ and not 0.
     /// </summary>
     private static double NaturalLog(Value x)
     {
         if (OutsideDoubleRange(x, out var rational))
             return BigInteger.Log(rational.Numerator) - BigInteger.Log(rational.Denominator);
+        if (IsNearOne(x, out double distance)) return 2 * Math.Atanh(distance / (2 + distance));   // ln(1+d)
         return Math.Log(x.ToDouble());
+    }
+
+    /// <summary>
+    /// Sign and ln|x| of a value, for arithmetic on numbers whose size is out of range. The
+    /// logarithm of zero is −∞.
+    /// </summary>
+    internal static (int Sign, double Log) SignAndLog(Value x)
+    {
+        if (x.IsZero) return (0, double.NegativeInfinity);
+        return IsNegative(x) ? (-1, NaturalLog(-x)) : (1, NaturalLog(x));
+    }
+
+    /// <summary>True for an exact rational close to 1 but not equal to it, with x − 1 to full precision.</summary>
+    private static bool IsNearOne(Value x, out double distance)
+    {
+        distance = 0;
+        if (x._exact?.AsRational is not { } r || r.IsOne) return false;
+        double approximation = r.ToDouble();
+        if (approximation is <= 0.5 or >= 1.5) return false;
+        distance = (r - BigRational.One).ToDouble();
+        return true;
     }
 
     private static bool OutsideDoubleRange(Value x, out BigRational rational)
@@ -332,7 +430,6 @@ public readonly struct Value
         return true;
     }
 
-    private static double ToRadians(Value angle, bool radians) => radians ? angle.ToDouble() : angle.ToDouble() * Math.PI / 180.0;
     private static double FromRadians(double rad, bool radians) => radians ? rad : rad * 180.0 / Math.PI;
 
     public override string ToString() => _exact?.ToString() ?? _approx.ToString("R", System.Globalization.CultureInfo.InvariantCulture);

@@ -321,4 +321,73 @@ public class SymbolicDifferentiationTests
     [InlineData("sqrt(X)^2", "1")]
     public void ARootOfAnEvenPowerIsAnAbsoluteValue(string body, string expected)
         => Assert.Equal(expected, Derivative(body));
+
+    // ----- constants are numbers -----
+
+    private static CalculatorSession DerivativeAfterSeven(params Action<CalculatorSession>[] body)
+    {
+        var s = new CalculatorSession();
+        s.Digit('7'); s.Evaluate();
+        s.Clear();
+        s.Derivative();
+        foreach (var key in body) key(s);
+        s.Evaluate();
+        return s;
+    }
+
+    [Fact]
+    public void AnExactConstantGoesIntoAns()
+    {
+        var s = DerivativeAfterSeven(k => k.Pi(), k => k.Variable());               // d/dX(πX) = π
+        Assert.False(s.HasSymbolicResult);
+        Assert.Equal("π", ResultText(s));
+        Assert.Equal(Math.PI, s.Answer.ToDouble());
+        s.ToggleDisplayMode();
+        Assert.Equal("3.141592654", ResultText(s));
+    }
+
+    [Fact]
+    public void AFractionOnScreenIsTheFractionInAns()
+    {
+        var s = DerivativeAfterSeven(k => k.Variable(), k => k.Divide(), k => k.Digit('2'));
+        Assert.Equal("frac(1,2)", ResultText(s));
+        s.Clear();
+        s.Digit('4'); s.Multiply(); s.Ans(); s.Evaluate();
+        Assert.Equal("2", ResultText(s));                                           // was 28, with the old 7
+    }
+
+    [Fact]
+    public void AConstantWithoutAnExactValueKeepsItsClosedForm()
+    {
+        var s = DerivativeAfterSeven(k => k.Euler(), k => k.Variable());            // d/dX(ℯX) = ℯ
+        Assert.Equal("e", ResultText(s));
+        Assert.Equal(Math.E, s.Answer.ToDouble());
+        s.ToggleDisplayMode();
+        Assert.Equal("2.718281828", ResultText(s));
+        s.Multiply(); s.Digit('2'); s.Evaluate();
+        Assert.Equal(2 * Math.E, s.Answer.ToDouble(), 12);
+    }
+
+    [Fact]
+    public void ADerivativeAtAPointInsideASymbolicOneIsEvaluated()
+    {
+        var s = new CalculatorSession();
+        s.Editor.Load(MathText.Parse("deriv(2,deriv(,X^3))"));
+        s.Evaluate();
+        Assert.Equal("12", ResultText(s));                                          // was d/dX(3X²)|X=2
+        Assert.Equal(12.0, s.Answer.ToDouble(), 8);
+    }
+
+    [Fact]
+    public void AConstantWithoutAValueIsAMathError()
+    {
+        var s = new CalculatorSession();
+        s.Editor.Load(MathText.Parse("deriv(,X*ln(0))"));
+        s.Evaluate();
+        Assert.Equal("Math ERROR", s.Error);
+    }
+
+    [Fact]
+    public void ANumberWrittenWithAPowerOfTenIsBracketedUnderAnExponent()
+        => Assert.Equal("(1E(16))^(X)ln(1E(16))", Derivative("(1E(16))^X"));
 }

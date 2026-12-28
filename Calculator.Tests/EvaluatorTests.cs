@@ -332,4 +332,62 @@ public class EvaluatorTests
     [InlineData("logbase(10^(400),10^(5))", 0.0125)]
     public void ALogarithmBaseMayExceedTheRangeOfADouble(string text, double expected)
         => Assert.Equal(expected, Eval(text), 12);
+
+    // ----- exact numbers that do not survive the conversion to a double -----
+
+    [Theory]
+    [InlineData("(1+1E(-9))^(1E(9))", 2.7182818270999043)]          // ended in …052, off in the 7th digit
+    [InlineData("(1+1E(-12))^(1E(12))", 2.718281828457686)]
+    [InlineData("(1+frac(0.05,31536000))^(31536000)", 1.0512710963343546)]
+    [InlineData("(-1.000000001)^(1E(9)+1)", -2.7182818298181863)]
+    [InlineData("ln(1.0000000001)", 9.9999999995e-11)]
+    [InlineData("ln(1+1E(-20))", 1e-20)]
+    [InlineData("log(1.0000000001)", 4.342944818815371e-11)]
+    [InlineData("root(3,200!)", 9.239097424397179e124)]
+    [InlineData("root(3,-200!)", -9.239097424397179e124)]
+    [InlineData("(200!)^(frac(1,200))", 74.90045280473886)]
+    [InlineData("sqrt(10^(400)+1)", 1e200)]
+    [InlineData("root(3,10^(-900))", 1e-300)]
+    public void PowersRootsAndLogarithmsUseTheExactNumber(string text, double expected)
+        => Assert.InRange(Eval(text) / expected, 1 - 1e-11, 1 + 1e-11);
+
+    [Theory]
+    [InlineData("(-1)^(10^(16)+1)", -1)]
+    [InlineData("1^(10^(400))", 1)]
+    [InlineData("0.5^(1E(9))", 0)]
+    public void PowersWithHugeExponents(string text, double expected) => Assert.Equal(expected, Eval(text));
+
+    [Theory]
+    [InlineData("tan(89.99999)", 5729577.951308174)]
+    [InlineData("tan(-89.99999)", -5729577.951308174)]
+    [InlineData("tan(225.25)", 1.0087649461764958)]
+    [InlineData("sin(180.00001)", -1.745329251994321e-7)]
+    [InlineData("cos(90.0000001)", -1.7453292519943295e-9)]
+    [InlineData("sin(1E(12)+1)", -0.981627183447664)]
+    [InlineData("cos(1E(12)+1)", 0.19080899537654492)]
+    public void DegreesAreReducedBeforeTheyAreConverted(string text, double expected)
+        => Assert.InRange(Eval(text, radians: false) / expected, 1 - 1e-12, 1 + 1e-12);
+
+    [Theory]
+    [InlineData(-725.5)]
+    [InlineData(-181)]
+    [InlineData(-46)]
+    [InlineData(-1)]
+    [InlineData(44)]
+    [InlineData(46)]
+    [InlineData(134)]
+    [InlineData(224)]
+    [InlineData(316)]
+    [InlineData(1000.25)]
+    public void EveryQuadrantHasTheRightSign(double degrees)
+    {
+        // Once as an exact number and once as a double, which 0·ln(2) turns it into.
+        foreach (string angle in new[] { $"({degrees})", $"({degrees}+0*ln(2))" }.Select(a => a.Replace(',', '.')))
+        {
+            double rad = degrees * Math.PI / 180;
+            Assert.Equal(Math.Sin(rad), Eval($"sin({angle})", radians: false), 12);
+            Assert.Equal(Math.Cos(rad), Eval($"cos({angle})", radians: false), 12);
+            Assert.Equal(Math.Tan(rad), Eval($"tan({angle})", radians: false), 10);
+        }
+    }
 }

@@ -6,7 +6,14 @@ namespace Calculator.Core.Numerics;
 /// <para>
 /// The interval is seeded with a uniform subdivision rather than one segment, and no result is
 /// accepted before the first bisection: a single 15-point sample of ∫₀^10000 e^(−x) dx never comes
-/// near the origin, and both rules agreeing on ~0 looked exactly like convergence.
+/// near the origin, and both rules agreeing on ~0 looked exactly like convergence. A wide interval —
+/// there is no ∞ key, so ±10⁶ is what people type for it — is also split at 0, ±1, ±2, ±5, ±10, …,
+/// because whatever the integrand does, it most likely does at one of those scales.
+/// </para>
+/// <para>
+/// A segment that turns out to hold far more than its samples had shown casts doubt on the ones next
+/// to it: the other half of a peak that sits on their common boundary was missed just the same.
+/// Those are bisected too before any result is accepted.
 /// </para>
 /// <para>
 /// Sample points are strictly interior, so integrable endpoint singularities such as ∫₀¹ ln(x) dx
@@ -58,6 +65,9 @@ public static class NumericIntegration
     private const double AcceptableTolerance = 1e-7;
     private const double SmallResultTolerance = 1e-10;
     private const int PatientIntervals = 100;
+    private const double WideInterval = 100;
+    private const double Surprise = 10;        // growth of ∫|f| on bisection that puts the neighbours in doubt
+    private const double Epsilon = 2.220446049250313e-16;
 
     public static double Integrate(Func<double, double> f, double a, double b)
     {
@@ -66,13 +76,12 @@ public static class NumericIntegration
         if (a > b) return -Integrate(f, b, a);
 
         // Shared boundaries are computed once so neighbouring segments meet exactly.
-        var bounds = new double[SeedSegments + 1];
-        for (int i = 0; i <= SeedSegments; i++) bounds[i] = a + (b - a) * i / SeedSegments;
-        bounds[SeedSegments] = b;
+        var bounds = SeedBounds(a, b);
+        int seeds = bounds.Count - 1, extra = seeds - SeedSegments;
+        var intervals = new List<Segment>(seeds);
+        for (int i = 0; i < seeds; i++) intervals.Add(Evaluate(f, bounds[i], bounds[i + 1]));
 
-        var intervals = new List<Segment>(SeedSegments);
-        for (int i = 0; i < SeedSegments; i++) intervals.Add(Evaluate(f, bounds[i], bounds[i + 1]));
-
+        var doubtful = new Queue<(double Left, double Right)>();
         bool bisected = false;
         while (true)
         {
@@ -92,20 +101,73 @@ public static class NumericIntegration
             // digits of ∫√x over [0, 10⁻⁹]. So the error also has to be small next to ∫|f| — for a
             // limited number of bisections, because an integrand that is itself mostly round-off
             // never gets there.
-            bool resolved = error <= SmallResultTolerance * absolute || intervals.Count >= PatientIntervals;
-            if (bisected && error <= RelativeTolerance * scale && resolved) return total;
-            if (intervals.Count >= MaxIntervals)
+            bool resolved = error <= SmallResultTolerance * absolute || intervals.Count >= PatientIntervals + extra;
+            int target = worst;
+            if (intervals.Count >= MaxIntervals + extra)
             {
-                if (error <= AcceptableTolerance * scale) return total;
+                if (error <= AcceptableTolerance * scale) return WithoutNoise(total, error, absolute, a, b);
                 throw new MathErrorException("Integral did not converge");
             }
+            if (doubtful.TryDequeue(out var doubt))
+            {
+                target = intervals.FindIndex(i => i.Left == doubt.Left && i.Right == doubt.Right);
+                if (target < 0) continue;   // it has been bisected in the meantime
+            }
+            else if (bisected && error <= RelativeTolerance * scale && resolved)
+            {
+                return WithoutNoise(total, error, absolute, a, b);
+            }
 
-            var s = intervals[worst];
+            var s = intervals[target];
             double mid = 0.5 * (s.Left + s.Right);
-            intervals[worst] = Evaluate(f, s.Left, mid);
-            intervals.Add(Evaluate(f, mid, s.Right));
+            var left = Evaluate(f, s.Left, mid);
+            var right = Evaluate(f, mid, s.Right);
+            intervals[target] = left;
+            intervals.Add(right);
             bisected = true;
+
+            if (left.Absolute + right.Absolute > Surprise * s.Absolute)
+            {
+                double half = mid - s.Left;
+                foreach (var i in intervals)
+                    if ((i.Right == s.Left || i.Left == s.Right) && i.Right - i.Left > 1.5 * half)
+                        doubtful.Enqueue((i.Left, i.Right));
+            }
         }
+    }
+
+    /// <summary>The boundaries of the first segments, in order, <paramref name="a"/> and <paramref name="b"/> included.</summary>
+    private static List<double> SeedBounds(double a, double b)
+    {
+        var bounds = new SortedSet<double> { a, b };
+        for (int i = 1; i < SeedSegments; i++) bounds.Add(a + (b - a) * i / SeedSegments);
+        if (b - a > WideInterval)
+        {
+            void AddInside(double x) { if (a < x && x < b) bounds.Add(x); }
+            AddInside(0);
+            double largest = Math.Max(Math.Abs(a), Math.Abs(b));
+            for (double decade = 1; decade < largest; decade *= 10)
+                foreach (double x in new[] { decade, 2 * decade, 5 * decade })
+                {
+                    AddInside(x);
+                    AddInside(-x);
+                }
+        }
+        return bounds.ToList();
+    }
+
+    /// <summary>
+    /// Where positive and negative areas cancel, what is left of ∫X dX from −1 to 1 is the rounding
+    /// error of the areas, 10⁻¹⁷ — so a result that is small next to ∫|f| keeps only the digits that
+    /// stand clear of it. The size of that error follows from ∫|f|, and from how precisely the
+    /// abscissae themselves are known when the interval lies far from 0. Next to a singularity the
+    /// error estimate is the larger of the two.
+    /// </summary>
+    private static double WithoutNoise(double total, double error, double absolute, double a, double b)
+    {
+        if (Math.Abs(total) > 1e-3 * absolute) return total;
+        double roundOff = 16 * Epsilon * absolute * (1 + Math.Max(Math.Abs(a), Math.Abs(b)) / (b - a));
+        return NumericDifferentiation.RoundToKnownDigits(total, Math.Max(roundOff, error));
     }
 
     /// <param name="Absolute">∫|f| over the segment: the scale its error has to be judged by.</param>

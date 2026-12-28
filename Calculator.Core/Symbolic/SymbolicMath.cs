@@ -39,6 +39,18 @@ public static class SymbolicMath
         return simplifier.Simplify(Expand(e, simplifier, differentiator, integrator));
     }
 
+    /// <summary>
+    /// True for a constant that is written with nothing but numbers, π, ℯ and elementary functions,
+    /// such as ln(2)+1/2. A Σ, a definite ∫ or d/dX, or Ans is not an answer but still a question.
+    /// </summary>
+    public static bool IsClosedForm(Expr e) => e switch
+    {
+        NumberExpr => true,
+        ConstantExpr c => c.Kind != ConstantKind.Ans,
+        VariableExpr or SumExpr or IntegralExpr or DerivativeExpr => false,
+        _ => ExprMath.Children(e).All(IsClosedForm),
+    };
+
     /// <summary>Convenience for the UI: resolve an editor row straight into a result row.</summary>
     public static MathRow ResolveToRow(MathRow row, bool useRadians, Value answer)
         => ExprRenderer.ToRow(Resolve(RowParser.Parse(row), useRadians, answer));

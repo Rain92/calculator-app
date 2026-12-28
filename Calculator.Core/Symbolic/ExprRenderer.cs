@@ -28,7 +28,9 @@ public static class ExprRenderer
 
     private static int Precedence(Expr e) => e switch
     {
-        NumberExpr n => n.Value.IsNegative ? PrecedenceNegate : PrecedenceAtom,
+        NumberExpr n when n.Value.IsNegative => PrecedenceNegate,
+        // m×10ⁿ is a product to look at: squared without brackets it reads as m×10^(n²).
+        NumberExpr n => IsWrittenWithExponent(n.Value) ? PrecedenceMultiply : PrecedenceAtom,
         UnaryExpr { Op: UnaryOp.Negate } => PrecedenceNegate,
         UnaryExpr { Op: UnaryOp.Factorial } => PrecedencePower,
         BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract } => PrecedenceAdd,
@@ -242,6 +244,16 @@ public static class ExprRenderer
         if (scratch.Count > 0 && scratch[0] is SymbolNode { Kind: SymbolKind.Digit or SymbolKind.DecimalPoint })
             row.Add(SymbolNode.Operator(SymbolKind.Times));
         while (!scratch.IsEmpty) row.Add(scratch.Detach(0));
+    }
+
+    /// <summary>True for a number too long to write out, which is shown as m×10ⁿ instead.</summary>
+    private static bool IsWrittenWithExponent(BigRational value)
+    {
+        if (IntegerMath.DigitCount(value.Numerator) <= NumberFormat.PlainIntegerDigits
+            && IntegerMath.DigitCount(value.Denominator) <= NumberFormat.PlainIntegerDigits) return false;
+        var row = new MathRow();
+        EmitDecimal(value, row);
+        return row.Items.Any(node => node is Exp10Node);
     }
 
     private static void EmitNumber(BigRational value, MathRow row)

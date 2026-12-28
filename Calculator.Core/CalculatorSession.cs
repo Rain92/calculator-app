@@ -11,7 +11,7 @@ namespace Calculator.Core;
 /// and the S⇔D display mode, and maps every key of the keypad to an edit. The page only wires
 /// buttons to these methods and renders <see cref="Editor"/> and <see cref="ResultRow"/>.
 /// </summary>
-public sealed class CalculatorSession
+public sealed partial class CalculatorSession
 {
     private bool _fresh; // a result was just shown; the next key starts a new expression
 
@@ -26,15 +26,19 @@ public sealed class CalculatorSession
 
     /// <summary>
     /// The angle unit. Switching it recalculates a result that is open for editing; a finished
-    /// result stays what it was until it is re-opened.
+    /// result stays what it was until it is re-opened. An error belongs to the unit it occurred in
+    /// — tan(90) has a value in radians — so it does not outlast the switch either.
     /// </summary>
     public bool UseRadians
     {
         get => _useRadians;
         set
         {
+            if (_useRadians == value) return;
             _useRadians = value;
-            if (!_fresh) RecalculateForAngleUnit();
+            if (_fresh) return;
+            Error = null;
+            RecalculateForAngleUnit();
         }
     }
 
@@ -43,6 +47,14 @@ public sealed class CalculatorSession
     // What the result on screen was calculated with, so that it can be calculated again.
     private bool _resultUsedRadians;
     private Value _resultUsedAnswer = Value.Zero;
+
+    /// <summary>A result together with everything needed to put it back on screen.</summary>
+    private sealed record Outcome(
+        Value? Result, MathRow? Symbolic, MathRow? ConstantForm, Value Answer, bool UsedRadians, Value UsedAnswer);
+
+    // The result that recalculating for the other angle unit turned into an error. The expression
+    // has not changed, so switching back has to bring it back.
+    private Outcome? _lostToAngleUnit;
 
     /// <summary>
     /// The display mode, D (decimal) when true and S (symbolic) when false. Like the angle unit
@@ -64,6 +76,13 @@ public sealed class CalculatorSession
     /// </summary>
     private MathRow? _symbolicResult;
 
+    /// <summary>
+    /// What S mode shows for a <see cref="Result"/> that symbolic calculus arrived at in closed form
+    /// but that is no exact number here: the derivative of ℯX is ℯ, and only D mode turns it into
+    /// 2.718281828. Null when the value itself says it best.
+    /// </summary>
+    private MathRow? _constantForm;
+
     /// <summary>True when the result on screen is symbolic; S⇔D has nothing to convert then.</summary>
     public bool HasSymbolicResult => _symbolicResult is not null;
 
@@ -79,8 +98,7 @@ public sealed class CalculatorSession
     {
         Error = null;
         var symbolic = _symbolicResult;
-        Result = null;   // any insertion invalidates the number on screen
-        _symbolicResult = null;
+        DropResult();    // any insertion invalidates the number on screen
         if (!_fresh) return;
         _fresh = false;
         Editor.Clear();
@@ -96,6 +114,15 @@ public sealed class CalculatorSession
         Editor.Insert(SymbolNode.Operator(SymbolKind.OpenParen));
         foreach (var node in symbolic.Items) Editor.Insert(node.Clone());
         Editor.Insert(SymbolNode.Operator(SymbolKind.CloseParen));
+    }
+
+    /// <summary>Forgets the result on screen because the expression it belongs to is no longer there.</summary>
+    private void DropResult()
+    {
+        Result = null;
+        _symbolicResult = null;
+        _constantForm = null;
+        _lostToAngleUnit = null;
     }
 
     public void Digit(char c) { BeginInput(false); Editor.Insert(SymbolNode.Digit(c)); }
@@ -247,10 +274,16 @@ public sealed class CalculatorSession
     public void Log() => Function(FunctionKind.Log10);
     public void Ln() => Function(FunctionKind.Ln);
 
-    /// <summary>10ˣ: "10" followed by an empty superscript with the cursor inside.</summary>
+    /// <summary>
+    /// 10ˣ: "10" followed by an empty superscript with the cursor inside. After a digit it needs an
+    /// explicit ×, because unlike ℯˣ it starts with one itself: 5 10ˣ 3 was read as 510³.
+    /// </summary>
     public void TenPower()
     {
         BeginInput(false);
+        var (row, index) = Editor.Cursor;
+        if (index > 0 && row[index - 1] is SymbolNode { Kind: SymbolKind.Digit or SymbolKind.DecimalPoint })
+            Editor.Insert(SymbolNode.Operator(SymbolKind.Times));
         Editor.Insert(SymbolNode.Digit('1'));
         Editor.Insert(SymbolNode.Digit('0'));
         var power = new PowerNode();
@@ -272,25 +305,26 @@ public sealed class CalculatorSession
     {
         Error = null;
         if (_fresh) ResumeEditing();
-        Result = null;   // the expression is about to change
-        _symbolicResult = null;
-        Editor.Backspace();
+        // At the very start, or stepping from one box to the next, DEL removes nothing. Then the
+        // result still belongs to the expression, exactly as after ◀ (see ResumeEditing).
+        if (Editor.Backspace()) DropResult();
     }
 
     /// <summary>
     /// AC: start over, but keep the calculation being dismissed as if "=" had been pressed. The live
     /// preview already shows its value, so AC followed by Ans has to mean the number that was on
     /// screen. An expression that does not evaluate is dropped and leaves Ans and the history alone,
-    /// and so does one that was only looked at while stepping through the history.
+    /// and so does one that was only looked at while stepping through the history, or one that takes
+    /// so long that the preview gave up on it — no value was on screen, and AC is no key to wait for.
     /// </summary>
     public void Clear()
     {
         // A result still on screen is committed already; evaluating "Ans×2" again would double it.
         bool onlyRecalled = CanHistoryForward && SameText(_history[_historyCursor], Editor.Root);
-        if (!HasCommittedResult && !onlyRecalled) Evaluate();
+        // An error on screen means the expression has just been evaluated, to no avail.
+        if (!HasCommittedResult && !onlyRecalled && Error is null && !PreviewGaveUp) Evaluate();
         Editor.Clear();
-        Result = null;
-        _symbolicResult = null;
+        DropResult();
         Error = null;
         _fresh = false;
         // The replay cursor is part of the state AC resets. Leaving it mid-history made SHIFT+◀ a
@@ -337,9 +371,25 @@ public sealed class CalculatorSession
     /// </summary>
     private void RecalculateForAngleUnit()
     {
+        if (_lostToAngleUnit is { } lost && lost.UsedRadians == UseRadians)
+        {
+            Show(lost);
+            return;
+        }
         if (!HasCommittedResult || _resultUsedRadians == UseRadians) return;
+        var outcome = new Outcome(Result, _symbolicResult, _constantForm, Answer, _resultUsedRadians, _resultUsedAnswer);
         Answer = _resultUsedAnswer;
-        TryCalculate();
+        if (TryCalculate()) return;
+        // Undefined in this unit. Ans stays the last number there was, and switching back finds it.
+        Answer = outcome.Answer;
+        _lostToAngleUnit = outcome;
+    }
+
+    private void Show(Outcome outcome)
+    {
+        (Result, _symbolicResult, _constantForm, Answer, _resultUsedRadians, _resultUsedAnswer) = outcome;
+        _lostToAngleUnit = null;
+        Error = null;
     }
 
     // ----- history replay -----
@@ -349,7 +399,7 @@ public sealed class CalculatorSession
 
     /// <summary>
     /// SHIFT+◀: recall the previous evaluated expression for editing (live preview shows its
-    /// value). Right after "=" the newest entry is still on screen, so the first step goes to the
+    /// value). While the newest entry is still on screen with its result, the first step goes to the
     /// calculation before it; ◀ alone re-opens the one on screen.
     /// </summary>
     public void HistoryBack()
@@ -357,8 +407,8 @@ public sealed class CalculatorSession
         int target = _historyCursor;
         if (target == _history.Count)
         {
-            _draft = _fresh ? new MathRow() : Editor.Root.Clone();
-            if (_fresh && target > 0 && SameText(_history[target - 1], Editor.Root)) target--;
+            _draft = HasCommittedResult ? new MathRow() : Editor.Root.Clone();
+            if (HasCommittedResult && target > 0 && SameText(_history[target - 1], Editor.Root)) target--;
         }
         if (target == 0) return;
         _historyCursor = target - 1;
@@ -376,8 +426,7 @@ public sealed class CalculatorSession
     private void Recall(MathRow row)
     {
         Editor.Load(row);
-        Result = null;
-        _symbolicResult = null;
+        DropResult();
         Error = null;
         _fresh = false;
     }
@@ -420,7 +469,7 @@ public sealed class CalculatorSession
             else
             {
                 var value = new Evaluator(UseRadians, Answer).Evaluate(expr);
-                _symbolicResult = null;
+                DropResult();
                 Result = value;
                 Answer = value;
             }
@@ -444,25 +493,29 @@ public sealed class CalculatorSession
     private void EvaluateSymbolically(Expr expr)
     {
         var resolved = SymbolicMath.Resolve(expr, UseRadians, Answer);
-        if (resolved is NumberExpr number)
+        if (ExprMath.ContainsVariable(resolved))
         {
-            // The derivative turned out to be constant (d/dX of 5X, say), so it is an ordinary
-            // answer: it goes into Ans and S⇔D applies to it like any other.
-            var value = Value.FromRational(number.Value);
-            _symbolicResult = null;
-            Result = value;
-            Answer = value;
+            // Ans keeps its previous value: an expression in X is not a number.
+            DropResult();
+            _symbolicResult = ExprRenderer.ToRow(resolved);
             return;
         }
-        // Ans keeps its previous value: an expression in X is not a number.
-        _symbolicResult = ExprRenderer.ToRow(resolved);
-        Result = null;
+        // The answer turned out to be constant (d/dX of 5X, or of πX, or anything at a point), so
+        // it is an ordinary one: it goes into Ans and S⇔D applies to it like any other. If it has
+        // no value, ln(0) say, this is where that is noticed.
+        var value = new Evaluator(UseRadians, Answer).Evaluate(resolved);
+        DropResult();
+        bool showsItself = value.Exact is { } exact && ValueFormatter.CanShowExact(exact);
+        if (!showsItself && SymbolicMath.IsClosedForm(resolved)) _constantForm = ExprRenderer.ToRow(resolved);
+        Result = value;
+        Answer = value;
     }
 
     private void Fail(string error)
     {
         Result = null;
         _symbolicResult = null;
+        _constantForm = null;
         Error = error;
         _fresh = false;
     }
@@ -470,13 +523,47 @@ public sealed class CalculatorSession
     /// <summary>S⇔D: switch the display mode between symbolic and decimal (see <see cref="ShowDecimal"/>).</summary>
     public void ToggleDisplayMode() => ShowDecimal = !ShowDecimal;
 
-    /// <summary>Live value of the expression being typed, or null while it is incomplete/invalid.</summary>
+    /// <summary>
+    /// How long the live preview may calculate before it shows nothing instead. It runs on the UI
+    /// thread at every key press, and on a slow phone even the work budget of the evaluator adds up
+    /// to seconds. "=" is not limited: whoever presses it wants the answer.
+    /// </summary>
+    public TimeSpan PreviewTimeLimit { get; set; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Everything the value of the preview depends on.</summary>
+    private sealed record PreviewKey(string Expression, bool UseRadians, Exact? ExactAnswer, double Answer);
+
+    private PreviewKey CurrentPreviewKey => new(RowCodec.Encode(Editor.Root), UseRadians, Answer.Exact, Answer.ToDouble());
+
+    private PreviewKey? _previewKey;
+    private Value? _preview;
+    private bool _previewTimedOut;
+
+    private bool PreviewGaveUp => _previewTimedOut && CurrentPreviewKey == _previewKey;
+
+    /// <summary>
+    /// Live value of the expression being typed, or null while it is incomplete/invalid. SHIFT, the
+    /// arrows and S⇔D redraw the display as well but change nothing here, so the last value is kept.
+    /// </summary>
     public Value? Preview()
     {
         if (Editor.IsEmpty) return null;
+        var key = CurrentPreviewKey;
+        if (key != _previewKey)
+        {
+            var evaluator = new Evaluator(UseRadians, Answer, PreviewTimeLimit);
+            _preview = Preview(evaluator);
+            _previewTimedOut = evaluator.TimedOut;
+            _previewKey = key;
+        }
+        return _preview;
+    }
+
+    private Value? Preview(Evaluator evaluator)
+    {
         try
         {
-            return new Evaluator(UseRadians, Answer).Evaluate(Editor.Root);
+            return evaluator.Evaluate(Editor.Root);
         }
         catch (CalculatorException)
         {
@@ -493,7 +580,8 @@ public sealed class CalculatorSession
     {
         if (Error is not null) return ValueFormatter.TextRow(Error);
         if (_symbolicResult is { } symbolic) return symbolic;
-        if (Result is { } result) return ValueFormatter.ToRow(result, ShowDecimal);
+        if (Result is { } result)
+            return !ShowDecimal && _constantForm is { } form ? form : ValueFormatter.ToRow(result, ShowDecimal);
         if (Editor.IsEmpty) return ValueFormatter.DecimalRow(0);
         var preview = Preview();
         return preview is { } p ? ValueFormatter.ToRow(p, ShowDecimal) : null;

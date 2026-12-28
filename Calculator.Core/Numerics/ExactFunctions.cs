@@ -11,6 +11,11 @@ public static class ExactFunctions
     // sin(m·15°) for m = 0..6; the rest of the circle follows by symmetry.
     private static readonly Exact[] SinTable = BuildSinTable();
 
+    // sin(m·15°) for the whole circle and tan(m·15°) for m = −5..5, worked out once: looking an
+    // inverse function up in tables that were rebuilt on every call cost atan 30 µs a time.
+    private static readonly Exact[] SinCircle = Enumerable.Range(0, 24).Select(FoldSin).ToArray();
+    private static readonly Exact?[] TanTable = Enumerable.Range(-5, 11).Select(m => Exact.TryDivide(SinAt(m), CosAt(m))).ToArray();
+
     private static Exact[] BuildSinTable()
     {
         var sqrt2 = Exact.Sqrt(2)!;
@@ -30,14 +35,14 @@ public static class ExactFunctions
         };
     }
 
-    /// <summary>sin of m·15° for any integer m.</summary>
-    private static Exact SinAt(int m)
+    private static Exact FoldSin(int m)
     {
-        m = ((m % 24) + 24) % 24;
-        if (m > 12) return -SinAt(m - 12);
-        if (m > 6) m = 12 - m;
-        return SinTable[m];
+        if (m > 12) return -FoldSin(m - 12);
+        return SinTable[m > 6 ? 12 - m : m];
     }
+
+    /// <summary>sin of m·15° for any integer m.</summary>
+    private static Exact SinAt(int m) => SinCircle[((m % 24) + 24) % 24];
 
     private static Exact CosAt(int m) => SinAt(m + 6);
 
@@ -45,29 +50,32 @@ public static class ExactFunctions
     private static bool TryAngleSteps(Value angle, bool radians, out int steps)
     {
         steps = 0;
+        if (!TryExactDegrees(angle, radians, out var degrees)) return false;
+        var multiple = degrees / 15;
+        if (!multiple.IsInteger) return false;
+        // Reduce modulo a full turn before narrowing to int.
+        var reduced = BigInteger.Remainder(multiple.Numerator, 24);
+        steps = (int)reduced;
+        return true;
+    }
+
+    /// <summary>The angle in degrees when that is an exact rational: any exact number in degree mode, q·π in radians.</summary>
+    internal static bool TryExactDegrees(Value angle, bool radians, out BigRational degrees)
+    {
+        degrees = BigRational.Zero;
         if (angle.Exact is not { } e) return false;
-        BigRational multiple;
-        if (e.IsZero)
-        {
-            multiple = BigRational.Zero;
-        }
-        else if (radians)
+        if (e.IsZero) return true;
+        if (radians)
         {
             // Need q·π exactly: a single term with radicand 1 and π¹.
             if (e.Terms.Count != 1) return false;
             var t = e.Terms[0];
             if (t.PiPower != 1 || !t.Radicand.IsOne) return false;
-            multiple = t.Coefficient * 12;
+            degrees = t.Coefficient * 180;
+            return true;
         }
-        else
-        {
-            if (e.AsRational is not { } deg) return false;
-            multiple = deg / 15;
-        }
-        if (!multiple.IsInteger) return false;
-        // Reduce modulo a full turn before narrowing to int.
-        var reduced = BigInteger.Remainder(multiple.Numerator, 24);
-        steps = (int)reduced;
+        if (e.AsRational is not { } d) return false;
+        degrees = d;
         return true;
     }
 
@@ -130,8 +138,7 @@ public static class ExactFunctions
         if (x.Exact is not { } e) return false;
         for (int m = -5; m <= 5; m++)
         {
-            var tan = Exact.TryDivide(SinAt(m), CosAt(m));
-            if (tan is not null && tan.Equals(e)) { result = AngleFromSteps(m, radians); return true; }
+            if (TanTable[m + 5] is { } tan && tan.Equals(e)) { result = AngleFromSteps(m, radians); return true; }
         }
         return false;
     }

@@ -4,15 +4,18 @@
              xmlns:controls="clr-namespace:Calculator.Controls"
              x:Class="Calculator.MainPage"
              BackgroundColor="#1A1A1A"
+             SafeAreaEdges="Container"
              Shell.NavBarIsVisible="False">
 
-    <!-- Display row is now the '*' — the keypad is Auto-sized with fixed, consistent
-         button heights, so ALL leftover screen height flows into the display instead
-         of becoming uneven padding between button rows. -->
-    <Grid RowDefinitions="Auto,*,Auto" Padding="8,4,8,8">
+    <!-- Display row is now the '*' — the keypad is Auto-sized with consistent button heights,
+         so ALL leftover screen height flows into the display instead of becoming uneven
+         padding between button rows. In a low window nothing would be left over: there the
+         code-behind shrinks the keys (see KeypadSizing). It needs the usable height for that,
+         which is why the page and not this grid keeps clear of the system bars. -->
+    <Grid x:Name="PageGrid" RowDefinitions="Auto,*,Auto" Padding="8,4,8,5" SafeAreaEdges="None">
 
         <!-- Status Bar -->
-        <Border Grid.Row="0" BackgroundColor="#3D6B5E" Padding="10,5" Margin="0,0,0,4"
+        <Border x:Name="StatusPanel" Grid.Row="0" BackgroundColor="#3D6B5E" Padding="10,5" Margin="0,0,0,4"
                 StrokeThickness="0">
             <Border.StrokeShape>
                 <RoundRectangle CornerRadius="4"/>
@@ -32,20 +35,22 @@
         <!-- Display: fills whatever the keypad doesn't need. The expression and the result are
              both MathView controls, which draw real 2D mathematics (stacked fractions, radicals
              with a vinculum, raised exponents) from the Core layout engine. -->
-        <Border Grid.Row="1" BackgroundColor="#D4E8D4" Stroke="#7A9B7A" StrokeThickness="1.5"
-                Padding="10,8" Margin="0,2,0,8" MinimumHeightRequest="170">
+        <Border x:Name="DisplayPanel" Grid.Row="1" BackgroundColor="#D4E8D4" Stroke="#7A9B7A" StrokeThickness="1.5"
+                Padding="10,8" Margin="0,2,0,1">
             <Border.StrokeShape>
                 <RoundRectangle CornerRadius="6"/>
             </Border.StrokeShape>
             <Border.Shadow>
                 <Shadow Brush="#000000" Offset="0,3" Radius="6" Opacity="0.4"/>
             </Border.Shadow>
-            <Grid RowDefinitions="*,Auto" RowSpacing="2">
+            <Grid x:Name="DisplayGrid" RowDefinitions="*,Auto" RowSpacing="2">
                 <!-- Input line: left aligned, scrolls horizontally to keep the caret visible,
                      shrinks only when a deeply nested expression gets too tall. -->
                 <controls:MathView x:Name="ExpressionView" Grid.Row="0" FontSize="28"
-                                   MinimumHeightRequest="76" BackgroundColor="Transparent"/>
-                <!-- Result: right aligned, scaled to fit its box. A long press copies it. -->
+                                   BackgroundColor="Transparent"/>
+                <!-- Result: right aligned, scaled to fit its box. A long press copies it, and one that
+                     is too long even in small print can be dragged. In a low display the code-behind
+                     lowers it, so that the expression keeps its share. -->
                 <controls:MathView x:Name="ResultView" Grid.Row="1" FontSize="36" HeightRequest="88"
                                    HorizontalContentAlignment="Right" ShrinkToFit="True" VerticalContentAlignment="Center"
                                    BackgroundColor="Transparent"/>
@@ -65,12 +70,15 @@
         </Border>
 
         <!-- Keypad: Auto rows + one uniform gutter (7dp both axes) so the grid reads
-             as an even lattice. Heights: nav 44, functions 46, digits/operators 56. -->
-        <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+             as an even lattice. Heights: nav 44, functions 46, digits/operators 56. It only
+             scrolls when the window is so low (split screen) that small keys do not fit either. -->
+        <ScrollView x:Name="KeypadScroller" Grid.Row="2" VerticalScrollBarVisibility="Default" SafeAreaEdges="None">
+        <Grid x:Name="Keypad" SafeAreaEdges="None" Padding="0,0,0,3" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
               RowSpacing="7">
 
-            <!-- Caption A: history replay lives on SHIFT + ◀ / ▶ -->
-            <Grid Grid.Row="0" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,-7,0,-9">
+            <!-- Caption A: history replay lives on SHIFT + ◀ / ▶. The gap above it is part of the
+                 keypad, because the scroll view would cut off anything that reaches out of it. -->
+            <Grid Grid.Row="0" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7" Margin="0,0,0,-9">
                     <Label Grid.Column="2" Text="prev" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
                     <Label Grid.Column="3" Text="next" TextColor="#FFD700" FontSize="10" HorizontalTextAlignment="Center"/>
             </Grid>
@@ -79,15 +87,15 @@
                  frequently used keys here and deserve the extra target size. This row
                  is visually distinct anyway, so it doesn't need to align to the 6-col grid. -->
             <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
-                <controls:CalcButton x:Name="BtnShift" Grid.Column="0" ButtonText="SHIFT" ButtonFontSize="10" IsBold="True"
+                <controls:CalcButton x:Name="BtnShift" Grid.Column="0" ButtonText="SHIFT" SpokenName="shift" ButtonFontSize="10" IsBold="True"
                         ButtonBackgroundColor="#FFD700" ButtonTextColor="#1A1A1A" Clicked="OnShiftClicked" ButtonHeight="44"/>
-                <controls:CalcButton x:Name="BtnHyp" Grid.Column="1" ButtonText="hyp" ButtonFontSize="11"
+                <controls:CalcButton x:Name="BtnHyp" Grid.Column="1" ButtonText="hyp" SpokenName="hyperbolic" ButtonFontSize="11"
                         ButtonBackgroundColor="#7A2A2A" ButtonTextColor="White" Clicked="OnHypClicked" ButtonHeight="44"/>
-                <controls:CalcButton Grid.Column="2" ButtonText="◀" ButtonFontSize="14"
+                <controls:CalcButton Grid.Column="2" ButtonText="◀" SpokenName="cursor left" ButtonFontSize="14"
                         ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnCursorLeft" ButtonHeight="44"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="▶" ButtonFontSize="14"
+                <controls:CalcButton Grid.Column="3" ButtonText="▶" SpokenName="cursor right" ButtonFontSize="14"
                         ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnCursorRight" ButtonHeight="44"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="S⇔D" ButtonFontSize="11" IsBold="True"
+                <controls:CalcButton Grid.Column="4" ButtonText="S⇔D" SpokenName="switch between symbolic and decimal" ButtonFontSize="11" IsBold="True"
                         ButtonBackgroundColor="#2F5247" ButtonTextColor="White" Clicked="OnToggleDisplayClicked" ButtonHeight="44"/>
                 <!-- Angle unit toggle: the label always shows the CURRENT unit. -->
                 <controls:CalcButton x:Name="BtnAngle" Grid.Column="5" ButtonText="RAD" ButtonFontSize="11" IsBold="True"
@@ -107,17 +115,17 @@
 
             <!-- Row 2: ∫dx (SHIFT: d/dx), x² (SHIFT: x³), xⁿ (SHIFT: ⁿ√), Log (10ˣ), ln (eˣ), logₐx -->
             <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
-                <controls:CalcButton Grid.Column="0" ButtonText="∫dx" ButtonFontSize="14"
+                <controls:CalcButton Grid.Column="0" ButtonText="∫dx" SpokenName="integral" ButtonFontSize="14"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnIntegralClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="x²" ButtonFontSize="13"
+                <controls:CalcButton Grid.Column="1" ButtonText="x²" SpokenName="square" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSquareClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="2" ButtonText="xⁿ" ButtonFontSize="13"
+                <controls:CalcButton Grid.Column="2" ButtonText="xⁿ" SpokenName="power" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnPowerClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="Log" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="3" ButtonText="Log" SpokenName="logarithm" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnLogClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="ln" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="4" ButtonText="ln" SpokenName="natural logarithm" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnLnClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="5" ButtonText="logₐx" ButtonFontSize="10"
+                <controls:CalcButton Grid.Column="5" ButtonText="logₐx" SpokenName="logarithm to a base" ButtonFontSize="10"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnLogBaseClicked" ButtonHeight="46"/>
             </Grid>
 
@@ -141,17 +149,17 @@
 
             <!-- Row 3: √ (SHIFT: ³√), fraction key (its face is the ▢/▢ template it inserts), x⁻¹ (SHIFT: x!), sin, cos, tan -->
             <Grid Grid.Row="5" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
-                <controls:CalcButton Grid.Column="0" ButtonText="√" ButtonFontSize="16"
+                <controls:CalcButton Grid.Column="0" ButtonText="√" SpokenName="square root" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSqrtClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="a/b" GlyphText="frac(,)" ButtonFontSize="14"
+                <controls:CalcButton Grid.Column="1" ButtonText="a/b" SpokenName="fraction" GlyphText="frac(,)" ButtonFontSize="14"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnFractionClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="2" ButtonText="x⁻¹" ButtonFontSize="13"
+                <controls:CalcButton Grid.Column="2" ButtonText="x⁻¹" SpokenName="reciprocal" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnInverseClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="sin" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="3" ButtonText="sin" SpokenName="sine" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSinClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="cos" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="4" ButtonText="cos" SpokenName="cosine" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnCosClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="5" ButtonText="tan" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="5" ButtonText="tan" SpokenName="tangent" ButtonFontSize="12"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnTanClicked" ButtonHeight="46"/>
             </Grid>
 
@@ -166,15 +174,15 @@
 
             <!-- Row 4: Σ (SHIFT: Π), nPr (SHIFT: nCr), ( (SHIFT: |x|), ) (SHIFT: %), π (SHIFT: X), e -->
             <Grid Grid.Row="7" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="7">
-                <controls:CalcButton Grid.Column="0" ButtonText="Σ" ButtonFontSize="15"
+                <controls:CalcButton Grid.Column="0" ButtonText="Σ" SpokenName="sum" ButtonFontSize="15"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnSumClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="nPr" ButtonFontSize="11"
+                <controls:CalcButton Grid.Column="1" ButtonText="nPr" SpokenName="permutations" ButtonFontSize="11"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnNprClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="2" ButtonText="(" ButtonFontSize="16"
+                <controls:CalcButton Grid.Column="2" ButtonText="(" SpokenName="open bracket" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnOpenParenClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="3" ButtonText=")" ButtonFontSize="16"
+                <controls:CalcButton Grid.Column="3" ButtonText=")" SpokenName="close bracket" ButtonFontSize="16"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnCloseParenClicked" ButtonHeight="46"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="π" ButtonFontSize="15"
+                <controls:CalcButton Grid.Column="4" ButtonText="π" SpokenName="pi" ButtonFontSize="15"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnPiClicked" ButtonHeight="46"/>
                 <controls:CalcButton Grid.Column="5" ButtonText="e" ButtonFontSize="15"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnEulerClicked" ButtonHeight="46"/>
@@ -193,9 +201,9 @@
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
                 <controls:CalcButton Grid.Column="2" ButtonText="9" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="DEL" ButtonFontSize="13" IsBold="True"
+                <controls:CalcButton Grid.Column="3" ButtonText="DEL" SpokenName="delete" ButtonFontSize="13" IsBold="True"
                         ButtonBackgroundColor="#D4762C" ButtonTextColor="White" Clicked="OnDeleteClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="AC" ButtonFontSize="13" IsBold="True"
+                <controls:CalcButton Grid.Column="4" ButtonText="AC" SpokenName="all clear" ButtonFontSize="13" IsBold="True"
                         ButtonBackgroundColor="#D4762C" ButtonTextColor="White" Clicked="OnClearClicked" ButtonHeight="56"/>
             </Grid>
 
@@ -207,9 +215,9 @@
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
                 <controls:CalcButton Grid.Column="2" ButtonText="6" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="×" ButtonFontSize="22"
+                <controls:CalcButton Grid.Column="3" ButtonText="×" SpokenName="times" ButtonFontSize="22"
                         ButtonBackgroundColor="#3A5566" ButtonTextColor="White" Clicked="OnOperatorClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="÷" ButtonFontSize="22"
+                <controls:CalcButton Grid.Column="4" ButtonText="÷" SpokenName="divided by" ButtonFontSize="22"
                         ButtonBackgroundColor="#3A5566" ButtonTextColor="White" Clicked="OnOperatorClicked" ButtonHeight="56"/>
             </Grid>
 
@@ -221,9 +229,9 @@
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
                 <controls:CalcButton Grid.Column="2" ButtonText="3" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="+" ButtonFontSize="22"
+                <controls:CalcButton Grid.Column="3" ButtonText="+" SpokenName="plus" ButtonFontSize="22"
                         ButtonBackgroundColor="#3A5566" ButtonTextColor="White" Clicked="OnOperatorClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="−" ButtonFontSize="22"
+                <controls:CalcButton Grid.Column="4" ButtonText="−" SpokenName="minus" ButtonFontSize="22"
                         ButtonBackgroundColor="#3A5566" ButtonTextColor="White" Clicked="OnOperatorClicked" ButtonHeight="56"/>
             </Grid>
 
@@ -231,17 +239,18 @@
             <Grid Grid.Row="11" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="7">
                 <controls:CalcButton Grid.Column="0" ButtonText="0" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnNumberClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="1" ButtonText="." ButtonFontSize="24" IsBold="True"
+                <controls:CalcButton Grid.Column="1" ButtonText="." SpokenName="decimal point" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnDecimalClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="2" ButtonText="×10ˣ" ButtonFontSize="12"
+                <controls:CalcButton Grid.Column="2" ButtonText="×10ˣ" SpokenName="times ten to the power" ButtonFontSize="12"
                         ButtonBackgroundColor="#4A4A4A" ButtonTextColor="White" Clicked="OnExpClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="3" ButtonText="Ans" ButtonFontSize="13"
+                <controls:CalcButton Grid.Column="3" ButtonText="Ans" SpokenName="last answer" ButtonFontSize="13"
                         ButtonBackgroundColor="#333333" ButtonTextColor="White" Clicked="OnAnsClicked" ButtonHeight="56"/>
-                <controls:CalcButton Grid.Column="4" ButtonText="=" ButtonFontSize="24" IsBold="True"
+                <controls:CalcButton Grid.Column="4" ButtonText="=" SpokenName="equals" ButtonFontSize="24" IsBold="True"
                         ButtonBackgroundColor="#3D6B5E" ButtonTextColor="White" Clicked="OnEqualsClicked" ButtonHeight="56"/>
             </Grid>
 
         </Grid>
+        </ScrollView>
     </Grid>
 
 </ContentPage>

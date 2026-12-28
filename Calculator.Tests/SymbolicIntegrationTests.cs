@@ -73,12 +73,13 @@ public class SymbolicIntegrationTests
     [InlineData("frac(1,4X^2+1)", "frac(atan(2X),2)")]
     [InlineData("frac(1,X^2+4)", "frac(atan(frac(X,2)),2)")]
     [InlineData("frac(1,2X^2+1)", "frac(atan(Xsqrt(2)),sqrt(2))")]
-    [InlineData("frac(1,1-X^2)", "atanh(X)")]
-    [InlineData("frac(1,1-4X^2)", "frac(atanh(2X),2)")]
+    [InlineData("frac(1,1-X^2)", "frac(ln(abs(frac(X+1,1-X))),2)")]
+    [InlineData("frac(1,1-4X^2)", "frac(ln(abs(frac(2X+1,1-2X))),4)")]
+    [InlineData("frac(1,3-X^2)", "frac(ln(abs(frac(sqrt(3)+X,sqrt(3)-X))),2sqrt(3))")]
     [InlineData("frac(1,sqrt(1-X^2))", "asin(X)")]
     [InlineData("frac(1,sqrt(4-X^2))", "asin(frac(X,2))")]
     [InlineData("frac(1,sqrt(X^2+1))", "asinh(X)")]
-    [InlineData("frac(1,sqrt(X^2-4))", "acosh(frac(X,2))")]
+    [InlineData("frac(1,sqrt(X^2-4))", "ln(abs(X+sqrt(X^(2)-4)))")]
     [InlineData("frac(1,cos(X)^2)", "tan(X)")]
     [InlineData("frac(1,cosh(X)^2)", "tanh(X)")]
     public void ReciprocalForms(string integrand, string expected)
@@ -267,4 +268,53 @@ public class SymbolicIntegrationTests
         s.Evaluate();
         Assert.Equal("Math ERROR", s.Error);
     }
+
+    // ----- cost -----
+
+    [Theory]
+    [InlineData("frac(X^3*3^X,2^X)")]
+    [InlineData("frac(1,sqrt(X)*(X-10)^(frac(2,3)))")]
+    [InlineData("frac(1,sqrt(X)*root(3,X-1))")]
+    [InlineData("frac(1,root(3,X)*abs(2X))")]
+    [InlineData("frac(1,root(3,X)*sqrt(X^2))")]
+    public void AnIntegrandThatOutgrowsTheRulesIsGivenUpQuickly(string integrand)
+    {
+        // The rules were counted, but not the size of what they were applied to: up to 15 s.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Throws<MathErrorException>(() => Antiderivative(integrand));
+        Assert.True(watch.Elapsed.TotalSeconds < 3, $"took {watch.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    // ----- the whole domain -----
+
+    [Theory]
+    [InlineData("frac(1,1-X^2)", 2, 3)]
+    [InlineData("frac(1,1-X^2)", -0.5, 0.5)]
+    [InlineData("frac(1,9-4X^2)", -4, -2)]
+    [InlineData("frac(1,sqrt(X^2-4))", -5, -3)]
+    [InlineData("frac(1,sqrt(X^2-4))", 3, 5)]
+    [InlineData("frac(1,sqrt(3X^2-4))", -5, -3)]
+    [InlineData("frac(X+1,1-X^2)", 2, 3)]
+    public void AnAntiderivativeIsDefinedWhereverItsIntegrandIs(string integrand, double from, double to)
+    {
+        double At(double x) => Eval(Antiderivative(integrand).Replace("X", $"({x.ToString(System.Globalization.CultureInfo.InvariantCulture)})"));
+        double definite = Eval($"integral({from},{to},{integrand})".Replace("0,5", "0.5"));
+        Assert.Equal(definite, At(to) - At(from), 9);
+    }
+
+    // ----- how it reads -----
+
+    [Theory]
+    [InlineData("(X^2+3X)*exp(2X)", "frac((X^(2)+3X)exp(2X),2)-frac((2X+3)exp(2X)-exp(2X),4)")]
+    [InlineData("(X^2+X)*cos(2X)", "frac((X^(2)+X)sin(2X),2)-frac(sin(2X)-(2X+1)cos(2X),4)")]
+    [InlineData("(X+1)*2^X", "frac(2^(X)(X+1),ln(2))-frac(2^(X),ln(2)^(2))")]
+    public void APolynomialIsTheFactorThatGetsDifferentiated(string integrand, string expected)
+        => Assert.Equal(expected, Antiderivative(integrand));
+
+    [Theory]
+    [InlineData("frac(X+1,1-X^2)", "frac(ln(abs(frac(X+1,1-X))),2)-frac(ln(abs(1-X^(2))),2)")]
+    [InlineData("frac(X+1,X^2+1)", "frac(ln(abs(X^(2)+1)),2)+atan(X)")]
+    [InlineData("frac(X+1,X)", "X+ln(abs(X))")]
+    public void ASumOverADenominatorIsIntegratedTermByTerm(string integrand, string expected)
+        => Assert.Equal(expected, Antiderivative(integrand));
 }

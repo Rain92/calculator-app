@@ -20,6 +20,7 @@ public class SumAndDerivativeTests
     [InlineData("sum(1,3000,X)", 4501500)]     // beyond the exact range: double arithmetic
     [InlineData("2sum(1,3,X)", 12)]
     [InlineData("sum(1,3,sum(1,X,1))", 6)]     // nested
+    [InlineData("sum(1,1000,sum(1,1000,X))", 500500000)]   // the inner sum is the same every time, and runs once
     public void SumsAndProducts(string expr, double expected) => Assert.Equal(expected, Eval(expr), 6);
 
     [Theory]
@@ -39,7 +40,7 @@ public class SumAndDerivativeTests
     // One budget is shared by every loop in an evaluation. A per-Σ limit let these multiply to
     // 4×10¹⁰ iterations on the UI thread — with Preview() running on every keypress and no abort.
     [InlineData("sum(1,199999,sum(1,199999,1))")]
-    [InlineData("sum(1,1000,sum(1,1000,X))")]
+    [InlineData("sum(1,1000,sum(1,X,X))")]
     public void TooMuchWorkIsRefusedQuickly(string expr)
     {
         var started = System.Diagnostics.Stopwatch.StartNew();
@@ -339,4 +340,54 @@ public class SumAndDerivativeTests
         catch (WorkLimitException) { /* giving up is fine, hanging is not */ }
         Assert.True(watch.Elapsed.TotalSeconds < 3, $"took {watch.Elapsed.TotalSeconds:0.0} s");
     }
+
+    [Theory]
+    // The inner bounds depend on X here, so nothing can be worked out in advance. Every one of these
+    // stayed within the budget of iterations and took between 5 and 18 seconds.
+    [InlineData("sum(1,440,sum(1,X,(1-frac(1,365))^(3X)))")]
+    [InlineData("sum(1,440,sum(1,X,atan(X)))")]
+    [InlineData("sum(1,440,sum(1,X,frac(1,1.7^X)))")]
+    [InlineData("sum(1,440,sum(1,X,frac(1,X!)))")]
+    [InlineData("sum(1,440,sum(1,X,(1+sqrt(2))^X))")]
+    [InlineData("sum(1,440,sum(1,X,ncr(X+440,X)))")]
+    [InlineData("integral(0,3,frac((1+frac(0.05,12))^(360),sqrt(abs(X-1))))")]
+    public void ExactArithmeticHasABudgetOfItsOwn(string text) => AnExpensiveBodyCannotStallAKeypress(text);
+
+    [Fact]
+    public void RunningOutOfTheExactBudgetKeepsTheValueRight()
+        // Σ over X of the partial sums of 1/X! is a sum of 97,020 terms, too many to stay exact.
+        => Assert.Equal(755.0440045, Eval("sum(1,440,sum(1,X,frac(1,X!)))"), 7);
+
+    // ----- terms whose parts are out of range -----
+
+    [Theory]
+    // 3^2000 is no double, and past the exact range that made the whole sum a Math ERROR.
+    [InlineData("sum(1,2001,frac(1,2^X))", 1)]
+    [InlineData("sum(0,2000,frac(2^X,3^X))", 3)]
+    [InlineData("sum(0,1999,frac(5^X,7^X))", 3.5)]            // fewer terms, larger numbers
+    [InlineData("sum(1,5000,frac(X,2^X))", 2)]
+    [InlineData("sum(0,3000,frac(2^X+1,3^X))", 4.5)]
+    [InlineData("sum(0,10000,frac(1,X!))", 2.718281828459045)]
+    [InlineData("sum(0,3000,frac((-1)^X*2^X,X!))", 0.1353352832366127)]
+    public void AConvergentSumMayHaveAnyNumberOfTerms(string text, double expected)
+        => Assert.InRange(Eval(text) / expected, 1 - 1e-12, 1 + 1e-12);
+
+    [Theory]
+    [InlineData("sum(1,3000,2^X)")]                            // the terms themselves are too large
+    [InlineData("sum(-5,3000,frac(1,X))")]                     // 1/0 is undefined, not out of range
+    [InlineData("sum(1,3000,sqrt(-X))")]
+    public void ASumThatIsUndefinedStillIs(string text) => Assert.Throws<MathErrorException>(() => Eval(text));
+
+    // ----- the scale a derivative is taken at -----
+
+    [Theory]
+    [InlineData("deriv(1E(-7),frac(1,X))", -1e14)]            // the wide steps reached across the pole
+    [InlineData("deriv(2E(-7),frac(1,X))", -2.5e13)]
+    [InlineData("deriv(1E(-9),frac(1,X))", -1e18)]
+    [InlineData("deriv(2.7043334E(-7),frac(1,X^2))", -1.0112284970e+20)]
+    [InlineData("deriv(1E(-8),root(3,X))", 71814.489668)]
+    [InlineData("deriv(0,sin(1E(7)X))", 1e7)]                 // gave 182000
+    [InlineData("deriv(0,sin(2π*1E(8)X))", 628318530.7)]      // gave −9.55×10⁻⁸
+    public void TheStepFollowsTheScaleOfTheFunction(string text, double expected)
+        => Assert.InRange(Eval(text) / expected, 1 - 1e-8, 1 + 1e-8);
 }

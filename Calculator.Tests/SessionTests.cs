@@ -394,4 +394,178 @@ public class SessionTests
         Assert.Equal("10", ResultText(s));                  // not 20 or 40
         Assert.Equal(10.0, s.Answer.ToDouble());
     }
+
+    // ----- 10ˣ -----
+
+    [Fact]
+    public void TenToThePowerAfterANumberMultiplies()
+    {
+        var s = new CalculatorSession();
+        s.Digit('5'); s.TenPower(); s.Digit('3');
+        Assert.Equal("5*10^(3)", Text(s.Editor));           // 510³ before
+        s.Evaluate();
+        Assert.Equal("5000", ResultText(s));
+
+        s.Clear();
+        s.Digit('2'); s.DecimalPoint(); s.TenPower(); s.Digit('3');
+        Assert.Equal("2.*10^(3)", Text(s.Editor));
+
+        s.Clear();
+        s.Pi(); s.TenPower(); s.Digit('3');
+        Assert.Equal("π10^(3)", Text(s.Editor));            // nothing to run into
+    }
+
+    // ----- angle unit and errors -----
+
+    private static CalculatorSession TangentOfNinety(bool radians)
+    {
+        var s = new CalculatorSession { UseRadians = radians };
+        s.Digit('3'); s.Evaluate();
+        s.Function(FunctionKind.Tan); s.Digit('9'); s.Digit('0'); s.Evaluate();
+        return s;
+    }
+
+    [Fact]
+    public void AResultLostToTheOtherAngleUnitComesBack()
+    {
+        var s = TangentOfNinety(radians: true);
+        double tangent = s.Answer.ToDouble();
+        s.Left();
+        s.UseRadians = false;
+        Assert.Equal("Math ERROR", s.Error);
+        Assert.Equal(tangent, s.Answer.ToDouble());         // the last number there was
+        s.UseRadians = true;
+        Assert.Null(s.Error);
+        Assert.StartsWith("-1.995", ResultText(s));
+        Assert.True(s.HasCommittedResult);
+        Assert.Equal(tangent, s.Answer.ToDouble());
+    }
+
+    [Fact]
+    public void EditingAfterTheSwitchGivesTheLostResultUp()
+    {
+        var s = TangentOfNinety(radians: true);
+        s.Left();
+        s.UseRadians = false;
+        s.Delete(); s.Digit('5');                           // tan(95
+        s.UseRadians = true;
+        Assert.False(s.HasCommittedResult);
+        Assert.Equal(Math.Tan(95), s.Preview()!.Value.ToDouble(), 12);
+    }
+
+    [Fact]
+    public void AnErrorDoesNotOutlastTheAngleUnitItOccurredIn()
+    {
+        var s = TangentOfNinety(radians: false);
+        Assert.Equal("Math ERROR", s.Error);
+        s.UseRadians = true;
+        Assert.Null(s.Error);
+        Assert.StartsWith("-1.995", ResultText(s));
+    }
+
+    // ----- keys that change nothing -----
+
+    private static CalculatorSession TwiceFive()
+    {
+        var s = new CalculatorSession();
+        s.Digit('5'); s.Evaluate();
+        s.Multiply(); s.Digit('2'); s.Evaluate();           // Ans×2 = 10
+        return s;
+    }
+
+    [Fact]
+    public void DeletingNothingKeepsTheResult()
+    {
+        var s = TwiceFive();
+        s.Right();                                          // cursor at the very start
+        s.Delete();
+        Assert.Equal("10", ResultText(s));                  // not 20
+        s.Clear();
+        Assert.Equal(10.0, s.Answer.ToDouble());
+    }
+
+    [Fact]
+    public void SteppingThroughABoxWithDelKeepsTheResult()
+    {
+        var s = new CalculatorSession();
+        s.Digit('5'); s.Evaluate();
+        s.Multiply(); s.Sqrt(); s.Digit('4'); s.Evaluate(); // Ans×√4 = 10
+        s.Left(); s.Left(); s.Left();                       // in front of the 4
+        s.Delete();                                         // steps out of the box
+        Assert.Equal("Ans*sqrt(4)", Text(s.Editor));
+        Assert.Equal("10", ResultText(s));
+        s.Delete();                                         // and this one removes the ×
+        Assert.Equal("Anssqrt(4)", Text(s.Editor));
+        Assert.False(s.HasCommittedResult);
+    }
+
+    [Fact]
+    public void HistoryBackFromAReopenedResultGoesToTheOneBefore()
+    {
+        var s = TwiceFive();
+        s.Left();
+        s.HistoryBack();
+        Assert.Equal("5", Text(s.Editor));
+        s.HistoryForward();
+        Assert.Equal("Ans*2", Text(s.Editor));
+    }
+
+    // ----- cost of the live preview -----
+
+    private static CalculatorSession SumOfReciprocalSquares()
+    {
+        var s = new CalculatorSession();
+        s.Editor.Load(Calculator.Core.Evaluation.MathText.Parse("sum(1,1500,frac(1,X^2))"));
+        return s;
+    }
+
+    [Fact]
+    public void ThePreviewGivesUpWhenItsTimeIsUpAndEqualsDoesNot()
+    {
+        var s = SumOfReciprocalSquares();
+        s.PreviewTimeLimit = TimeSpan.Zero;
+        Assert.Null(s.Preview());
+        Assert.Null(s.ResultRow());
+        s.Evaluate();
+        Assert.Equal(1.6442676224, s.Answer.ToDouble(), 9);
+    }
+
+    [Fact]
+    public void ClearDoesNotWaitForAnExpressionThePreviewGaveUpOn()
+    {
+        var s = new CalculatorSession();
+        s.Digit('7'); s.Evaluate();
+        s.Digit('1');                                       // a new expression, replaced by a long one
+        s.Editor.Load(Calculator.Core.Evaluation.MathText.Parse("sum(1,1500,frac(1,X^2))"));
+        s.PreviewTimeLimit = TimeSpan.Zero;
+        Assert.Null(s.Preview());
+        s.Clear();
+        Assert.Equal(7.0, s.Answer.ToDouble());             // no value was on screen, so none is kept
+    }
+
+    [Fact]
+    public void ThePreviewIsNotCalculatedAgainForTheSameExpression()
+    {
+        var s = SumOfReciprocalSquares();
+        s.PreviewTimeLimit = TimeSpan.FromMinutes(1);
+        Assert.NotNull(s.Preview());
+        s.PreviewTimeLimit = TimeSpan.Zero;                 // any further calculation would fail
+        Assert.NotNull(s.Preview());
+        s.ToggleDisplayMode();
+        Assert.NotNull(s.ResultRow());
+        s.UseRadians = !s.UseRadians;                       // this does change what is calculated
+        Assert.Null(s.Preview());
+    }
+
+    [Fact]
+    public void ThePreviewFollowsAns()
+    {
+        var s = new CalculatorSession();
+        s.Ans();
+        Assert.Equal(0.0, s.Preview()!.Value.ToDouble());
+        s.Clear();
+        s.Digit('5'); s.Evaluate(); s.Clear();
+        s.Ans();
+        Assert.Equal(5.0, s.Preview()!.Value.ToDouble());
+    }
 }

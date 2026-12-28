@@ -22,6 +22,14 @@ internal sealed class Integrator
     /// <summary>Total rule applications, so a pathological integrand cannot hang a keypress.</summary>
     private const int MaxSteps = 600;
 
+    /// <summary>
+    /// By parts and substitution multiply the size of the integrand at every level, and a rule
+    /// applied to 5000 nodes takes far longer than one applied to 10 — ∫X³·3^X/2^X stayed within
+    /// MaxSteps and took five seconds to fail. An integrand that has grown this large is not on the
+    /// way to an answer anyone could read.
+    /// </summary>
+    private const int MaxNodes = 200;
+
     private readonly Simplifier _simplifier;
     private readonly Differentiator _differentiator;
     private readonly bool _useRadians;
@@ -51,7 +59,7 @@ internal sealed class Integrator
 
     private Expr? Integrate(Expr f, int depth)
     {
-        if (depth > MaxDepth || ++_steps > MaxSteps) return null;
+        if (depth > MaxDepth || ++_steps > MaxSteps || IsLargerThan(f, MaxNodes)) return null;
 
         // ∫c dX = cX.
         if (!ContainsVariable(f)) return Mul(f, Variable);
@@ -91,7 +99,26 @@ internal sealed class Integrator
 
         if (Substitution(f, depth) is { } substituted) return substituted;
 
-        return ByParts(f, depth);
+        // Over an exponential the numerator stays together: by parts it comes out shorter.
+        bool algebraic = f is BinaryExpr { Op: BinaryOp.Divide } over
+                         && IsPolynomial(over.Right is RootExpr bottom ? bottom.Radicand : over.Right);
+        return algebraic
+            ? TermByTerm(f, depth) ?? ByParts(f, depth)
+            : ByParts(f, depth) ?? TermByTerm(f, depth);
+    }
+
+    /// <summary>
+    /// (p+q)/D as p/D + q/D: (X+1)/(1−X²) is a substitution plus a standard form, and neither on
+    /// its own.
+    /// </summary>
+    private Expr? TermByTerm(Expr f, int depth)
+    {
+        if (f is not BinaryExpr { Op: BinaryOp.Divide, Left: BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract } sum } quotient)
+            return null;
+        var left = Integrate(_simplifier.Simplify(Div(sum.Left, quotient.Right)), depth + 1);
+        if (left is null) return null;
+        var right = Integrate(_simplifier.Simplify(Div(sum.Right, quotient.Right)), depth + 1);
+        return right is null ? null : _simplifier.Simplify(new BinaryExpr(sum.Op, left, right));
     }
 
     // ----- angle mode -----
@@ -262,8 +289,10 @@ internal sealed class Integrator
                 }
                 else if (c.Sign < 0 && k.Sign > 0)
                 {
-                    var w = Rescale(u, k / -c);
-                    yield return (w, Div(Fn(FunctionKind.Acosh, w), Sqrt(Num(-c))));
+                    // ln|√k·u + √(k·u²+c)| rather than acosh(w), which is only defined for w ≥ 1:
+                    // the integrand exists to the left of −1 just as well.
+                    var rootOfK = Sqrt(Num(k));
+                    yield return (u, Div(LnAbs(Add(Mul(rootOfK, u), denominator)), rootOfK));
                 }
             }
             yield break;
@@ -280,8 +309,12 @@ internal sealed class Integrator
             }
             else if (c.Sign > 0 && k.Sign < 0)
             {
-                var w = Rescale(u, -k / c);
-                yield return (w, Div(Fn(FunctionKind.Atanh, w), Num(c)));
+                // 1/(p²−q²u²) up to a factor, and ln|(p+qu)/(p−qu)|/2pq covers both sides of ±p/q.
+                // atanh(qu/p) is the same thing, but only between them.
+                var ratio = c / -k;
+                Expr p = Sqrt(Num(new BigRational(ratio.Numerator))), q = Sqrt(Num(new BigRational(ratio.Denominator)));
+                var scale = c / new BigRational(ratio.Numerator);
+                yield return (u, Div(LnAbs(Div(Add(p, Mul(q, u)), Sub(p, Mul(q, u)))), Mul(Num(scale * 2), Mul(p, q))));
             }
         }
     }
@@ -337,21 +370,6 @@ internal sealed class Integrator
         foreach (var child in Children(e))
             foreach (var found in SquaredBases(child))
                 yield return found;
-    }
-
-    private static IEnumerable<Expr> Children(Expr e)
-    {
-        switch (e)
-        {
-            case UnaryExpr u: yield return u.Operand; break;
-            case BinaryExpr b: yield return b.Left; yield return b.Right; break;
-            case FunctionExpr f: yield return f.Argument; break;
-            case RootExpr r:
-                if (r.Index is not null) yield return r.Index;
-                yield return r.Radicand;
-                break;
-            case LogBaseExpr l: yield return l.Base; yield return l.Argument; break;
-        }
     }
 
     // ----- substitution -----
@@ -456,7 +474,9 @@ internal sealed class Integrator
             Function: FunctionKind.Asin or FunctionKind.Acos or FunctionKind.Atan
             or FunctionKind.Asinh or FunctionKind.Acosh or FunctionKind.Atanh
         } => 1,
-        VariableExpr => 2,
+        // A whole polynomial, not just X and its powers: (X²+3X)·ℯ^(2X) is over in two rounds when
+        // the polynomial is differentiated, and drags cubic terms along when it is integrated.
+        _ when ContainsVariable(e) && IsPolynomial(e) => 2,
         BinaryExpr { Op: BinaryOp.Power, Left: VariableExpr } => 2,
         FunctionExpr
         {

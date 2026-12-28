@@ -199,17 +199,18 @@ public sealed class MathEditor
     /// steps back into the previous box of the same template, and at the start of the first box it
     /// steps out in front of the template, removing it only if it is entirely empty.
     /// </summary>
-    public void Backspace()
+    /// <returns>True when something was removed, false when at most the cursor moved.</returns>
+    public bool Backspace()
     {
         var (row, i) = Cursor;
         if (i > 0)
         {
             row.Detach(i - 1);
             Cursor = new Cursor(row, i - 1);
-            return;
+            return true;
         }
 
-        if (row.Owner is not { } owner) return;
+        if (row.Owner is not { } owner) return false;
         var rows = owner.ChildRows;
         int rowIndex = IndexOfRow(rows, row);
         if (rowIndex > 0)
@@ -219,13 +220,14 @@ public sealed class MathEditor
             // undeletable, and a cube root's next DEL ate the character before the radical.
             var previous = rows[rowIndex - 1];
             Cursor = new Cursor(previous, previous.Count);
-            return;
+            return false;
         }
 
         var parent = owner.Parent!;
         int ownerIndex = parent.IndexOf(owner);
-        if (owner.AllRowsEmpty)
-            parent.Detach(ownerIndex);
+        bool removed = owner.AllRowsEmpty;
+        if (removed) parent.Detach(ownerIndex);
         Cursor = new Cursor(parent, ownerIndex);
+        return removed;
     }
 }

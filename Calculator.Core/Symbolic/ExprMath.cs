@@ -63,6 +63,42 @@ internal static class ExprMath
         };
     }
 
+    /// <summary>True when the expression has more than <paramref name="limit"/> nodes; stops counting there.</summary>
+    public static bool IsLargerThan(Expr e, int limit)
+    {
+        int left = limit;
+        bool Exceeds(Expr node) => --left < 0 || Children(node).Any(Exceeds);
+        return Exceeds(e);
+    }
+
+    /// <summary>The direct subexpressions. Σ, Π, ∫ and d/dX bind X in theirs and count as leaves.</summary>
+    public static IEnumerable<Expr> Children(Expr e)
+    {
+        switch (e)
+        {
+            case UnaryExpr u: yield return u.Operand; break;
+            case BinaryExpr b: yield return b.Left; yield return b.Right; break;
+            case FunctionExpr f: yield return f.Argument; break;
+            case RootExpr r:
+                if (r.Index is not null) yield return r.Index;
+                yield return r.Radicand;
+                break;
+            case LogBaseExpr l: yield return l.Base; yield return l.Argument; break;
+        }
+    }
+
+    /// <summary>True for a polynomial in X, however it is written: X, 3X²−1, (X+1)³/2.</summary>
+    public static bool IsPolynomial(Expr e) => e switch
+    {
+        VariableExpr => true,
+        _ when !ContainsVariable(e) => true,
+        UnaryExpr { Op: UnaryOp.Negate } u => IsPolynomial(u.Operand),
+        BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply } b => IsPolynomial(b.Left) && IsPolynomial(b.Right),
+        BinaryExpr { Op: BinaryOp.Divide } d => IsPolynomial(d.Left) && !ContainsVariable(d.Right),
+        BinaryExpr { Op: BinaryOp.Power, Right: NumberExpr { Value: { IsInteger: true, IsNegative: false } } } p => IsPolynomial(p.Left),
+        _ => false,
+    };
+
     /// <summary>Multiplies a list of factors; an empty list is 1.</summary>
     public static Expr Product(IReadOnlyList<Expr> factors)
     {

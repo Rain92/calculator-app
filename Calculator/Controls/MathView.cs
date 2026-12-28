@@ -37,6 +37,8 @@ public class MathView : GraphicsView
 
     private IDispatcherTimer? _longPressTimer;
     private PointF _pressOrigin;
+    private bool _dragging;
+    private double _scrollAtPress;
 
     public MathView()
     {
@@ -58,7 +60,16 @@ public class MathView : GraphicsView
     /// </summary>
     public event EventHandler? LongPressed;
 
-    public MathRow? Content { get => _content; set { _content = value; Invalidate(); } }
+    public MathRow? Content
+    {
+        get => _content;
+        set
+        {
+            if (!ReferenceEquals(_content, value) && Caret is null) _drawable.ScrollX = 0;   // read it from the start
+            _content = value;
+            Invalidate();
+        }
+    }
     public double FontSize { get => _fontSize; set { _fontSize = value; Invalidate(); } }
     public Cursor? Caret { get => _caret; set { _caret = value; Invalidate(); } }
     public bool CaretVisible { get => _caretVisible; set { if (_caretVisible != value) { _caretVisible = value; Invalidate(); } } }
@@ -78,7 +89,9 @@ public class MathView : GraphicsView
         var p = e.Touches[0];
         if (_drawable.HitTest(p.X, p.Y) is { } cursor)
             CaretRequested?.Invoke(this, cursor);
-        BeginLongPress(p);
+        _pressOrigin = p;
+        _dragging = false;
+        BeginLongPress();
     }
 
     private void OnDragInteraction(object? sender, TouchEventArgs e)
@@ -88,17 +101,25 @@ public class MathView : GraphicsView
         // cancelling on any movement at all.
         if (e.Touches.Length == 0) return;
         var p = e.Touches[0];
-        if (Math.Abs(p.X - _pressOrigin.X) > LongPressSlop || Math.Abs(p.Y - _pressOrigin.Y) > LongPressSlop)
+        if (!_dragging && (Math.Abs(p.X - _pressOrigin.X) > LongPressSlop || Math.Abs(p.Y - _pressOrigin.Y) > LongPressSlop))
+        {
             CancelLongPress();
+            _dragging = true;
+            _pressOrigin = p;   // so that the content does not jump by the tolerance
+            _scrollAtPress = _drawable.ScrollX;
+        }
+        // With a caret the content follows the caret; without one nothing else would move it.
+        if (!_dragging || Caret is not null) return;
+        _drawable.ScrollX = _scrollAtPress + _pressOrigin.X - p.X;
+        Invalidate();
     }
 
     private void OnEndInteraction(object? sender, TouchEventArgs e) => CancelLongPress();
     private void OnCancelInteraction(object? sender, EventArgs e) => CancelLongPress();
 
-    private void BeginLongPress(PointF origin)
+    private void BeginLongPress()
     {
         if (LongPressed is null) return;
-        _pressOrigin = origin;
         _longPressTimer ??= CreateLongPressTimer();
         _longPressTimer.Stop();
         _longPressTimer.Start();
@@ -129,7 +150,10 @@ public class MathView : GraphicsView
 
         // Geometry of the last frame, for hit testing and for keeping the caret in view.
         private LayoutResult? _layout;
-        private double _originX, _originY, _scrollX;
+        private double _originX, _originY;
+
+        /// <summary>How far the content is scrolled to the left; kept within its limits when it is drawn.</summary>
+        public double ScrollX { get; set; }
 
         public MathDrawable(MathView view) => _view = view;
 
@@ -166,7 +190,7 @@ public class MathView : GraphicsView
             if (layout.Width > availW)
             {
                 double maxScroll = layout.Width - availW;
-                scrollX = Math.Clamp(_scrollX, 0, maxScroll);
+                scrollX = Math.Clamp(ScrollX, 0, maxScroll);
                 if (_view.Caret is { } caret && layout.FindCaret(caret) is { } slot)
                 {
                     double margin = fontSize * 0.6;
@@ -174,13 +198,9 @@ public class MathView : GraphicsView
                     if (slot.X - scrollX < margin) scrollX = slot.X - margin;
                     scrollX = Math.Clamp(scrollX, 0, maxScroll);
                 }
-                else
-                {
-                    scrollX = maxScroll; // no caret (result view): show the end
-                }
             }
 
-            _scrollX = scrollX;
+            ScrollX = scrollX;
             _layout = layout;
             _originX = originX - scrollX;
             _originY = originY;
@@ -208,13 +228,15 @@ public class MathView : GraphicsView
                 canvas.DrawLine(x, (float)(s.Top + _originY), x, (float)(s.Bottom + _originY));
             }
 
-            // Scroll hints: a small arrow at each edge that has content hidden behind it.
+            // Scroll hints: a small arrow at each edge that has content hidden behind it — unless that
+            // is a sliver narrower than the padding, where the arrow would hide more than the edge does.
             if (layout.Width > availW)
             {
                 double hintY = originY + layout.Baseline - 0.36 * fontSize;
-                if (scrollX > 0.5)
+                double sliver = Math.Min(pad.Left, pad.Right);
+                if (scrollX > sliver)
                     DrawScrollHint(canvas, rect.Left, originY, layout.Height, hintY, fontSize, pointsLeft: true);
-                if (layout.Width - scrollX > availW + 0.5)
+                if (layout.Width - scrollX > availW + sliver)
                     DrawScrollHint(canvas, rect.Right, originY, layout.Height, hintY, fontSize, pointsLeft: false);
             }
 

@@ -46,6 +46,9 @@ public static class MathLayout
     /// <summary>The root font size is not reduced below this just to make a row fit.</summary>
     private const double MinRootFontSize = 8;
 
+    /// <summary>Nor is the smallest nested font reduced below this to make a row fit its width.</summary>
+    private const double MinNestedFontSize = 6;
+
     /// <summary>
     /// Lays a row out at the given font size, or at a smaller one if it would not fit. The height is
     /// binding, because nothing scrolls vertically; the width gives way at the smallest readable
@@ -60,18 +63,23 @@ public static class MathLayout
 
         fontSize = Math.Max(MinRootFontSize, fontSize * scale);
         layout = Layout(row, fontSize, measurer);
-        if (layout.Height <= maxHeight * 1.001) return (layout, fontSize);
 
         // Nested rows stop shrinking at MinFontSize, so a deeply nested expression is still too
         // tall. Scaling that floor along with the font makes everything shrink in proportion;
         // small print beats a denominator that is being typed outside the display. Lines have a
         // minimum thickness that does not scale, which is why one step is not always enough.
+        // A row full of exponents is still too wide for the same reason, but there is a choice:
+        // it can be scrolled, so it only shrinks for as long as it can be read.
         double minimum = LayoutOptions.Default.MinFontSize;
-        for (int i = 0; i < 5 && layout.Height > maxHeight * 1.001; i++)
+        for (int i = 0; i < 8; i++)
         {
-            double rest = maxHeight / layout.Height;
-            fontSize *= rest;
-            minimum *= rest;
+            bool tooHigh = layout.Height > maxHeight * 1.001;
+            bool tooWide = layout.Width > maxWidth * 1.001 && fontSize > MinRootFontSize;
+            if (!tooHigh && !tooWide) break;
+            double forHeight = tooHigh ? maxHeight / layout.Height : 1;
+            double forWidth = tooWide ? Math.Max(maxWidth / layout.Width, MinRootFontSize / fontSize) : 1;
+            fontSize *= Math.Min(forHeight, forWidth);
+            minimum = Math.Min(minimum * forHeight, Math.Max(minimum * forWidth, MinNestedFontSize));
             layout = Layout(row, fontSize, measurer, new LayoutOptions { MinFontSize = minimum });
         }
         return (layout, fontSize);

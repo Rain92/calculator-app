@@ -181,7 +181,7 @@ public class ResultTextTests
 
     [Theory]
     [InlineData("frac(2,3)^(X)", "(2/3)^X")]
-    [InlineData("frac(2,3)^(X)ln(frac(2,3))", "(2/3)^Xln(2/3)")]
+    [InlineData("frac(2,3)^(X)ln(frac(2,3))", "(2/3)^X*ln(2/3)")]
     [InlineData("2frac(2,3)", "2(2/3)")]              // not 22/3
     [InlineData("frac(1,2)π", "(1/2)π")]              // not 1/(2π)
     [InlineData("8/frac(1,2)", "8/(1/2)")]
@@ -203,5 +203,17 @@ public class ResultTextTests
     [InlineData("sqrt(2)*π", "√2*π")]
     [InlineData("frac(sqrt(3)π,2)", "((√3)π)/2")]
     public void ARadicalIsBracketedInFrontOfAnotherFactor(string expression, string expected)
+        => Assert.Equal(expected, Text(expression));
+
+    [Theory]
+    [InlineData("e^(X)X+e^(X)", "e^X*X+e^X")]         // e^XX is another expression
+    [InlineData("2^(X)X ln(2)+2^(X)", "2^X*Xln(2)+2^X")]
+    [InlineData("X^(2)ln(X)", "X^2*ln(X)")]
+    [InlineData("2^(3)π", "2^3*π")]
+    [InlineData("X^(2)(X+1)", "X^2(X+1)")]            // brackets keep apart what they follow
+    [InlineData("X^(-1)X", "X^(-1)X")]
+    [InlineData("X^(2)+1", "X^2+1")]
+    [InlineData("X^(2)*3", "X^2*3")]
+    public void AnExponentEndsBeforeTheNextFactor(string expression, string expected)
         => Assert.Equal(expected, Text(expression));
 }

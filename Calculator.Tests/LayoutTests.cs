@@ -259,4 +259,19 @@ public class LayoutTests
         Assert.Equal(8, fontSize);
         Assert.True(layout.Width > 300);
     }
+
+    [Theory]
+    [InlineData("frac(2X^(2)sin(X)+X^(2)ln(X)cos(X)+X sin(X),(cos(X)+X^(3)+sqrt(X))^(2))", 309)]
+    [InlineData("frac(X^(3)exp(X),ln(2))-frac(3X^(2)exp(X),ln(2)^(2))+6(X exp(X)-exp(X))", 361)]
+    [InlineData("2^(3)^(3)^(3)+X^(2)X^(2)X^(2)X^(2)X^(2)X^(2)X^(2)X^(2)", 200)]
+    public void ARowOfSmallPrintIsMadeToFitTheWidth(string text, double width)
+    {
+        // The exponents stopped shrinking at MinFontSize, one round of scaling was not enough, and
+        // the beginning of the result was cut off.
+        var (layout, fontSize) = MathLayout.LayoutToFit(MathText.Parse(text), 36, width, 80, new FakeMeasurer());
+        Assert.InRange(layout.Width, 0, width * 1.01);
+        Assert.InRange(layout.Height, 0, 80 * 1.01);
+        Assert.InRange(fontSize, 8, 36);
+        Assert.All(layout.Commands.OfType<TextCommand>(), t => Assert.True(t.FontSize >= 5.99, $"{t.Text} at {t.FontSize}"));
+    }
 }

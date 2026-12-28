@@ -42,6 +42,16 @@ public class CalcButton : ContentView
     public static readonly BindableProperty IsLatchedProperty =
         BindableProperty.Create(nameof(IsLatched), typeof(bool), typeof(CalcButton), false, propertyChanged: OnVisualPropertyChanged);
 
+    /// <summary>What a screen reader calls the key. Empty: the label, which "7" or "DEL" need no more than.</summary>
+    public static readonly BindableProperty SpokenNameProperty =
+        BindableProperty.Create(nameof(SpokenName), typeof(string), typeof(CalcButton), "", propertyChanged: OnVisualPropertyChanged);
+
+    /// <summary>Factor for <see cref="ButtonHeight"/>, below 1 where the window is too low for the whole keypad.</summary>
+    public static readonly BindableProperty HeightScaleProperty =
+        BindableProperty.Create(nameof(HeightScale), typeof(double), typeof(CalcButton), 1.0, propertyChanged: OnVisualPropertyChanged);
+
+    public string SpokenName { get => (string)GetValue(SpokenNameProperty); set => SetValue(SpokenNameProperty, value); }
+    public double HeightScale { get => (double)GetValue(HeightScaleProperty); set => SetValue(HeightScaleProperty, value); }
     public string ButtonText { get => (string)GetValue(ButtonTextProperty); set => SetValue(ButtonTextProperty, value); }
     public double ButtonFontSize { get => (double)GetValue(ButtonFontSizeProperty); set => SetValue(ButtonFontSizeProperty, value); }
     public Color ButtonTextColor { get => (Color)GetValue(ButtonTextColorProperty); set => SetValue(ButtonTextColorProperty, value); }
@@ -153,21 +163,28 @@ public class CalcButton : ContentView
         _innerBorder.StrokeThickness = IsLatched ? 2 : 1;
         _outerBorder.BackgroundColor = edgeColor;
 
+        // A lower key needs smaller print, but not in proportion: the small labels have room to spare.
+        double height = ButtonHeight * HeightScale;
+        double fontSize = Math.Min(ButtonFontSize, height * 0.45);
+
         _label.Text = ButtonText;
-        _label.FontSize = ButtonFontSize;
+        _label.FontSize = fontSize;
         _label.TextColor = ButtonTextColor;
         _label.FontAttributes = IsBold ? FontAttributes.Bold : FontAttributes.None;
 
         if (_glyph is not null)
         {
-            _glyph.FontSize = ButtonFontSize;
+            _glyph.FontSize = fontSize;
             _glyph.InkColor = ButtonTextColor;
             _glyph.PlaceholderColor = ButtonTextColor.WithAlpha(0.55f);
             _glyph.WidthRequest = ButtonFontSize * 2.2;
-            _glyph.HeightRequest = Math.Max(10, ButtonHeight - 14);
+            _glyph.HeightRequest = Math.Max(10, height - 14);
         }
 
-        HeightRequest = ButtonHeight;
+        HeightRequest = height;
+
+        string name = SpokenName.Length > 0 ? SpokenName : ButtonText;
+        SemanticProperties.SetDescription(this, IsLatched ? $"{name}, on" : name);
     }
 
     private static void OnGlyphTextChanged(BindableObject bindable, object oldValue, object newValue)

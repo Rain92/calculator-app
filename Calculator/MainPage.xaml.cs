@@ -1,5 +1,8 @@
+using Calculator.Controls;
 using Calculator.Core;
+using Calculator.Core.Display;
 using Calculator.Core.Editing;
+using Calculator.Core.Layout;
 using Calculator.Services;
 
 namespace Calculator;
@@ -27,12 +30,14 @@ public partial class MainPage : ContentPage
 
     private const string ShowDecimalKey = "ShowDecimal";
     private const string UseRadiansKey = "UseRadians";
+    private const string SessionKey = "Session";
 
     public MainPage()
     {
         InitializeComponent();
         _session.ShowDecimal = Preferences.Default.Get(ShowDecimalKey, false);
         _session.UseRadians = Preferences.Default.Get(UseRadiansKey, true);
+        _session.RestoreState(Preferences.Default.Get(SessionKey, ""));
         ExpressionView.InkColor = InkColor;
         ExpressionView.PlaceholderColor = PlaceholderColor;
         ExpressionView.ScrollHintBackground = PanelColor;
@@ -40,8 +45,49 @@ public partial class MainPage : ContentPage
         ResultView.ScrollHintBackground = PanelColor;
         ExpressionView.CaretRequested += OnCaretRequested;
         ResultView.LongPressed += OnResultLongPressed;
+        PageGrid.SizeChanged += (_, _) => FitKeypad();
+        DisplayGrid.SizeChanged += (_, _) => ResultView.HeightRequest = KeypadSizing.ResultHeight(DisplayGrid.Height);
+        Loaded += (_, _) => FollowWindow();
         UpdateDisplay();
         StartBlinkTimer();
+    }
+
+    // ===== Keeping the session =====
+
+    // Android may end the process of an app in the background at any time and starts over with a new
+    // page, so whatever is on screen is stored on the way out.
+    private Window? _window;
+
+    private void FollowWindow()
+    {
+        if (ReferenceEquals(_window, Window)) return;
+        if (_window is not null) _window.Stopped -= OnWindowStopped;
+        _window = Window;
+        if (_window is not null) _window.Stopped += OnWindowStopped;
+    }
+
+    private void OnWindowStopped(object? sender, EventArgs e) => Preferences.Default.Set(SessionKey, _session.SaveState());
+
+    // ===== Fitting the window =====
+
+    private double _keyScale = 1;
+
+    private void FitKeypad()
+    {
+        double usable = PageGrid.Height - PageGrid.Padding.VerticalThickness;
+        if (usable <= 0 || Keypad.DesiredSize.Height <= 0) return;
+
+        var rows = Keypad.Children.OfType<Grid>().Select(row => row.Children.OfType<CalcButton>().ToList()).Where(row => row.Count > 0).ToList();
+        double keys = rows.Sum(row => row.Max(key => key.ButtonHeight));
+        double spacing = Keypad.DesiredSize.Height - keys * _keyScale;
+        double available = usable - StatusPanel.DesiredSize.Height - DisplayPanel.Margin.VerticalThickness;
+
+        var (scale, height) = KeypadSizing.Fit(available, keys, spacing);
+        // No limit where the keypad fits, or a rounding error would be enough to make it scroll.
+        KeypadScroller.MaximumHeightRequest = height < spacing + scale * keys - 1 ? height : double.PositiveInfinity;
+        if (Math.Abs(scale - _keyScale) < 0.001) return;
+        _keyScale = scale;
+        foreach (var key in rows.SelectMany(row => row)) key.HeightScale = scale;
     }
 
     // ===== Display =====
@@ -96,6 +142,11 @@ public partial class MainPage : ContentPage
             : PreviewColor;
         ResultView.Content = _session.ResultRow();
 
+        // Both are drawings, and a screen reader can only read what it is told.
+        SemanticProperties.SetDescription(ExpressionView,
+            _session.Editor.IsEmpty ? "Expression, empty" : "Expression, " + RowText.ToText(_session.Editor.Root));
+        SemanticProperties.SetDescription(ResultView, SpokenResult);
+
         LblShiftIndicator.Text = _shiftActive ? "SHIFT" : "";
         LblHypIndicator.Text = _hypActive ? "HYP" : "";
         LblAngleMode.Text = _session.UseRadians ? "RAD" : "DEG";
@@ -106,6 +157,8 @@ public partial class MainPage : ContentPage
         BtnShift.IsLatched = _shiftActive;
         BtnHyp.IsLatched = _hypActive;
     }
+
+    private string SpokenResult => _session.Error ?? (_session.ResultText() is { } text ? "Result, " + text : "No result");
 
     // Casio semantics: SHIFT applies to the very next key and is then gone, even if that key has
     // no SHIFT function — otherwise "SHIFT 5 (" inserted abs(▢) instead of "(". hyp is a prefix for
@@ -175,6 +228,7 @@ public partial class MainPage : ContentPage
     {
         _session.Evaluate();
         ResetModifiers();
+        SemanticScreenReader.Default.Announce(SpokenResult);
     }
 
     private void OnToggleDisplayClicked(object? sender, EventArgs e)

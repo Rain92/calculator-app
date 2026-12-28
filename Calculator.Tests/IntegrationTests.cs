@@ -172,4 +172,42 @@ public class IntegrationTests
     [InlineData("integral(0,0.1,integral(0,X,sqrt(X)))", 8.432740427115678e-4)]
     public void NestedSmallIntegralsStayWithinTheWorkBudget(string text, double expected)
         => Assert.InRange(Eval(text) / expected, 1 - 1e-8, 1 + 1e-8);
+
+    // ----- wide intervals, and peaks on a boundary between segments -----
+
+    [Theory]
+    // There is no ∞ key, so this is how people integrate to infinity. Half of the peak at 0 was
+    // found and the other half taken for resolved: exactly half the answer.
+    [InlineData("integral(-50000,50000,e^(-X^2))", 1.7724538509055159)]
+    [InlineData("integral(-20000,20000,e^(-X^2))", 1.7724538509055159)]
+    [InlineData("integral(-1E(12),1E(12),e^(-X^2))", 1.7724538509055159)]
+    [InlineData("integral(-1E(6),1E(6),e^(-abs(X)))", 2)]
+    [InlineData("integral(0,1E(7),e^(-X))", 1)]
+    [InlineData("integral(0,1E(9),X*e^(-X))", 1)]
+    [InlineData("integral(1,1E(12),frac(1,X^2))", 1)]
+    [InlineData("integral(-10000,10000,e^(-(X-3)^2))", 1.7724538509055159)]
+    [InlineData("integral(0,1E(6),e^(-frac((X-500)^2,200)))", 25.066282746310002)]
+    public void VeryWideIntervalsFindTheWholePeak(string text, double expected)
+        => Assert.InRange(Eval(text) / expected, 1 - 1e-9, 1 + 1e-9);
+
+    [Fact]
+    public void APeakOnASegmentBoundaryIsNotCutInHalf()
+        // The peak at 0 is a boundary of the first subdivision, and only visible from close by.
+        => Assert.InRange(Eval("integral(-1,1,e^(-(1500X)^2))") / (1.7724538509055159 / 1500), 1 - 1e-9, 1 + 1e-9);
+
+    // ----- areas that cancel -----
+
+    [Theory]
+    [InlineData("integral(-1,1,X)")]
+    [InlineData("integral(0,2,X-1)")]
+    [InlineData("integral(0,2π,sin(X))")]
+    [InlineData("integral(0,2π,cos(X))")]
+    [InlineData("integral(-1000,1000,X^3)")]
+    [InlineData("integral(2000π,2002π,sin(X))")]          // the abscissae are only known to 10⁻¹² here
+    [InlineData("integral(0,1,ln(X)+1)")]
+    public void AreasThatCancelGiveZeroAndNotRoundOff(string text) => Assert.Equal(0.0, Eval(text));
+
+    [Fact]
+    public void WhatIsLeftOfCancellingAreasIsNotRoundedAway()
+        => Assert.InRange(Eval("integral(0,2.0001,X-1)") / 0.000100005, 1 - 1e-9, 1 + 1e-9);
 }

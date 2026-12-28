@@ -33,8 +33,18 @@ public static class RowText
             if (bracketed) sb.Append('(');
             WriteNode(row[i], sb);
             if (bracketed) sb.Append(')');
+            if (RunsIntoNext(row, i)) sb.Append('*');
         }
     }
+
+    /// <summary>
+    /// True when an exponent without brackets of its own is followed by another factor. On the
+    /// display the superscript ends where the line continues; flattened, ℯ^X·X reads "e^XX".
+    /// </summary>
+    private static bool RunsIntoNext(MathRow row, int index)
+        => row[index] is PowerNode power && IsSelfContained(power.Exponent)
+           && index + 1 < row.Count && StartsFactor(row[index + 1])
+           && row[index + 1] is not SymbolNode { Kind: SymbolKind.OpenParen };
 
     /// <summary>
     /// True when a node whose bar or vinculum showed where it ends would run into the node next to

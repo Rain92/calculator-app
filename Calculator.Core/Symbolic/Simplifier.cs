@@ -23,6 +23,10 @@ internal sealed class Simplifier
     private readonly bool _useRadians;
     private readonly Value _answer;
 
+    // What TryFold found out, null for "does not fold". The passes come back to the same constants
+    // over and over, and a constant can be a Σ over thousands of terms.
+    private readonly Dictionary<Expr, Expr?> _folded = new();
+
     public Simplifier(bool useRadians, Value answer)
     {
         _useRadians = useRadians;
@@ -61,6 +65,17 @@ internal sealed class Simplifier
     }
 
     private bool TryFold(Expr e, out Expr folded)
+    {
+        if (!_folded.TryGetValue(e, out var known))
+        {
+            known = Fold(e, out var result) ? result : null;
+            _folded[e] = known;
+        }
+        folded = known ?? e;
+        return known is not null;
+    }
+
+    private bool Fold(Expr e, out Expr folded)
     {
         folded = e;
         try
@@ -256,6 +271,17 @@ internal sealed class Simplifier
         }
 
         Collect(root, inverted: false);
+
+        // |f|² = f² as long as the exponent is even, so f takes the place of |f| here, where it can
+        // still meet the other powers of f. Left to SimplifyPower below, the |2X|² that the quotient
+        // rule makes of 1/|2X| came back as 4X² and no longer cancelled against anything.
+        for (int i = 0; i < order.Count; i++)
+        {
+            var even = exponents[order[i]];
+            if (order[i] is not FunctionExpr { Function: FunctionKind.Abs } absolute || even.IsZero || !IsEvenInteger(even)) continue;
+            exponents[order[i]] = BigRational.Zero;
+            Collect(Pow(absolute.Argument, Num(even.Abs())), inverted: even.IsNegative);
+        }
         if (zero) return Zero;
 
         // f² = |f|², so an even power of f cancels against |f| below the bar: X²/|X| is |X|.

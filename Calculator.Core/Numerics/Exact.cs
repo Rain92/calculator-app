@@ -271,6 +271,15 @@ public sealed class Exact : IEquatable<Exact>
     public static Exact? TryPowInt(Exact a, int k)
     {
         if (k < 0) throw new ArgumentOutOfRangeException(nameof(k));
+        if (a.AsRational is { } rational)
+        {
+            // Powers of coprime numbers are coprime, so nothing has to be reduced on the way, and a
+            // result that is out of bounds is recognised before it is built.
+            long bits = Math.Max(BigInteger.Abs(rational.Numerator).GetBitLength(), rational.Denominator.GetBitLength());
+            if ((bits - 1) * k > MaxRationalBits) return null;
+            var power = FromRational(rational.Pow(k));
+            return power.IsWithinBounds ? power : null;
+        }
         var result = One;
         var square = a;
         while (k > 0)
