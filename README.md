@@ -53,8 +53,16 @@ such an integral still works.
 
 ## Install
 
-There is no ready-made download yet, so you have to build it yourself. The app needs Android 7 or newer
-on a 64-bit ARM phone, which is practically every phone since 2019.
+### ➜ [Download the APK](https://github.com/Rain92/calculator-app/releases/latest)
+
+Open the downloaded file on your phone. Android asks once whether your browser may install apps; that is
+normal for anything that does not come from the Play Store. The app needs Android 7 or newer on a 64-bit
+ARM phone, which is practically every phone since 2019.
+
+It has no internet access, no ads and no accounts. The only permission it asks for is to vibrate when you
+press a key.
+
+### Build it yourself
 
 You need the [.NET 11 SDK](https://dotnet.microsoft.com/download), the Android SDK and a JDK (21 works,
 27 is too new).
@@ -70,8 +78,11 @@ dotnet publish Calculator/Calculator.csproj -c Release -f net11.0-android
 Connect the phone with USB debugging switched on, and install it:
 
 ```sh
-adb install -r Calculator/bin/Release/net11.0-android/publish/com.companyname.calculator-Signed.apk
+adb install -r Calculator/bin/Release/net11.0-android/publish/com.rain92.calculator-Signed.apk
 ```
+
+An app you build yourself is signed with your own key. To switch between it and the download, uninstall
+the other one first.
 
 ## How it calculates
 

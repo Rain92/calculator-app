@@ -29,7 +29,7 @@
         <ApplicationTitle>Calculator</ApplicationTitle>
 
         <!-- App Identifier -->
-        <ApplicationId>com.companyname.calculator</ApplicationId>
+        <ApplicationId>com.rain92.calculator</ApplicationId>
 
         <!-- Versions -->
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
